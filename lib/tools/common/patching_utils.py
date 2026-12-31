@@ -7,17 +7,24 @@
 # This file is a part of the Armbian Build Framework
 # https://github.com/armbian/build/
 #
+import email.errors
+import email.header
 import email.utils
+import http.client
 import logging
 import mailbox
 import os
 import re
 import subprocess
 import tempfile
+import urllib.error
+import urllib.parse
+import urllib.request
 
 import git  # GitPython
 from unidecode import unidecode
 from unidiff import PatchSet
+from rich.text import Text
 
 from common.patching_config import PatchingConfig
 from common.term_colors import background_dark_or_light
@@ -33,6 +40,33 @@ index_zero = f"{'0' * 12}"
 index_from_zero = f"index {'0' * 12}..{'1' * 12}"
 index_not_zero = f"index {'1' * 12}..{'2' * 12}"
 index_rewrite_regexp: re.Pattern = re.compile(r"index ([0-9a-f]{12})\.\.([0-9a-f]{12})")
+
+# What follows the description separator in a patch: optional diffstat lines (they start
+# with a space) and blank lines, then a file diff (a git header, or a "--- "/"+++ " pair).
+patch_start_regexp: re.Pattern = re.compile(r"(?:[ ][^\n]*\n|\n)*(?:diff --git |--- \S[^\n]*\n\+\+\+ )")
+
+# Set by patching.py: look Message-Ids up on lore.kernel.org (only when rewriting patches).
+check_message_id_on_lore: bool = False
+lore_lookups: dict[str, bool] = {}
+
+
+def message_id_on_lore(message_id: str) -> bool:
+	"""True only when lore.kernel.org confirms it has the message; False when it doesn't or can't be asked."""
+	if message_id not in lore_lookups:
+		url = f"https://lore.kernel.org/all/{urllib.parse.quote(message_id, safe='@+=')}/raw"
+		request = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "armbian-patching"})
+		try:
+			with urllib.request.urlopen(request, timeout=10):
+				found = True
+		except urllib.error.HTTPError as e:
+			found = False
+			if e.code != 404:
+				log.warning(f"lore.kernel.org lookup of <{message_id}>: HTTP {e.code}, unknown; keeping Message-Id:")
+		except (urllib.error.URLError, OSError, http.client.HTTPException) as e:
+			found = False
+			log.warning(f"lore.kernel.org lookup of <{message_id}>: {e}, unknown; keeping Message-Id:")
+		lore_lookups[message_id] = found
+	return lore_lookups[message_id]
 
 
 # Callback used for rewriting index lines.
@@ -223,7 +257,9 @@ class PatchFileInDir:
 					f" the magic date in the patch contents, shouldn't happen. Check the mbox formatting.")
 
 			patches.append(PatchInPatchFile(
-				self, counter, patch_contents, desc, msg['From'], msg['Subject'], msg['Date']))
+				self, counter, patch_contents, desc,
+				header_to_str(msg['From']), header_to_str(msg['Subject']), header_to_str(msg['Date']),
+				header_to_str(msg['Message-Id'])))
 
 			counter += 1
 
@@ -239,14 +275,28 @@ class PatchFileInDir:
 	@staticmethod
 	def split_description_and_patch(full_message_text: str) -> tuple["str | None", str]:
 		separator = "\n---\n"
+		# An empty description leaves the "---" separator at the very start, with no "\n" before it.
+		if re.match(r"---\r?\n", full_message_text):
+			return None, full_message_text
 		# check if the separator is in the patch, if so, split
 		if separator in full_message_text:
-			# find the _last_ occurrence of the separator, and split two chunks from that position
+			# Split at the last separator that the patch itself follows, so a footer after the
+			# diff (b4 sends "---" / base-commit / change-id) stays out of it; else at the last one.
 			separator_pos = full_message_text.rfind(separator)
+			candidate_pos = separator_pos
+			while candidate_pos != -1 and not patch_start_regexp.match(full_message_text, candidate_pos + len(separator)):
+				candidate_pos = full_message_text.rfind(separator, 0, candidate_pos)
+			if candidate_pos != -1:
+				separator_pos = candidate_pos
 			desc = full_message_text[:separator_pos]
 			patch = full_message_text[separator_pos + len(separator):]
 			return desc, patch
-		else:  # no separator, so no description, patch is the full message
+		else:
+			# No "---" separator: b4 omits it when nothing (no diffstat, no notes) sits under it.
+			# Split where the diff starts, like git mailinfo does; else there's no description.
+			patch_start = re.search(r"\n(?=diff --git |--- \S[^\n]*\n\+\+\+ )", full_message_text)
+			if patch_start:
+				return full_message_text[:patch_start.start()], full_message_text[patch_start.start() + 1:]
 			desc = None
 			patch = full_message_text
 		return desc, patch
@@ -281,7 +331,7 @@ def parse_patch_stdout_for_files(stdout_output: str):
 
 class PatchInPatchFile:
 
-	def __init__(self, parent: PatchFileInDir, counter: int, diff: str, desc, from_hdr, sbj_hdr, date_hdr):
+	def __init__(self, parent: PatchFileInDir, counter: int, diff: str, desc, from_hdr, sbj_hdr, date_hdr, msgid_hdr=None):
 		self.problems: list[str] = []
 		self.applied_ok: bool = False
 		self.rewritten_patch: str | None = None
@@ -296,11 +346,20 @@ class PatchInPatchFile:
 		self.failed_to_parse: bool = False
 
 		# Basic parsing of properly mbox-formatted patches
-		self.desc: str = downgrade_to_ascii(desc) if desc is not None else None
+		self.desc: str = clean_broken_utf8(desc) if desc is not None else None
 		self.from_name, self.from_email = self.parse_from_name_email(from_hdr) if from_hdr is not None else (
 			None, None)
-		self.subject: str = downgrade_to_ascii(fix_patch_subject(sbj_hdr)) if sbj_hdr is not None else None
+		self.subject: str = clean_broken_utf8(fix_patch_subject(sbj_hdr)) if sbj_hdr is not None else None
 		self.date = email.utils.parsedate_to_datetime(date_hdr) if date_hdr is not None else None
+		self.message_id: str | None = None
+		if msgid_hdr is not None:
+			# The id is what is inside <...>; RFC 5322 allows a comment around it.
+			msgid_match = re.search(r"<([^<>\s]+)>", msgid_hdr)
+			msgid_words = msgid_hdr.split()
+			if msgid_match:
+				self.message_id = msgid_match.group(1)
+			elif msgid_words:
+				self.message_id = msgid_words[0]
 
 		self.patched_file_stats_dict: dict = {}
 		self.total_additions: int = 0
@@ -322,10 +381,10 @@ class PatchInPatchFile:
 			self.problems.append("invalid_author")
 			log.debug(
 				f"Failed to parse name and email from: '{from_str}' while parsing patch {self.counter} in file {self.parent.full_file_path()}")
-			return downgrade_to_ascii(remove_quotes(from_str)), "unknown-email@domain.tld"
+			return clean_broken_utf8(remove_quotes(from_str)), "unknown-email@domain.tld"
 		else:
 			# Return the name and email
-			return downgrade_to_ascii(remove_quotes(m.group("name"))), remove_quotes(m.group("email"))
+			return clean_broken_utf8(remove_quotes(m.group("name"))), remove_quotes(m.group("email"))
 
 	def one_line_patch_stats(self) -> str:
 		if (not self.failed_to_parse) and (not self.parent.patch_dir.is_autogen_dir):
@@ -431,7 +490,8 @@ class PatchInPatchFile:
 		# log.debug(f"Rejects file is going to be '{rejects_file}'...")
 
 		proc = subprocess.run(
-			["patch", "--batch", "-p1", "-N", f"--reject-file={rejects_file}", "--quoting-style=c"],
+			# Unified rejects regardless of the input patch format: rich_rejects() styles lines by their +/-/@@ prefix.
+			["patch", "--batch", "-p1", "-N", "--reject-format=unified", f"--reject-file={rejects_file}", "--quoting-style=c"],
 			cwd=working_dir,
 			input=real_input,
 			stdout=subprocess.PIPE,
@@ -536,11 +596,11 @@ class PatchInPatchFile:
 			log.warning(f"Rescue: adding all changed files to git for {self}")
 			repo.git.add(repo.working_tree_dir)
 
-		desc_no_none = self.desc if self.desc is not None else ""
+		desc_no_none = self.desc_with_message_id()
 		commit_message = f"{self.subject}\n\n{desc_no_none}"
 
 		if add_rebase_tags:
-			commit_message = f"{self.parent.relative_dirs_and_base_file_name}(:{self.counter})\n\nOriginal-Subject: {self.subject}\n{self.desc}"
+			commit_message = f"{self.parent.relative_dirs_and_base_file_name}(:{self.counter})\n\nOriginal-Subject: {self.subject}\n{desc_no_none}"
 			commit_message = f"{commit_message}\n{self.patch_rebase_tags_desc()}"
 
 		author: git.Actor = git.Actor(self.from_name, self.from_email)
@@ -594,6 +654,43 @@ class PatchInPatchFile:
 					f"Commit {commit.hexsha} ended up empty; source patch is {self} at {self.parent.full_file_path()}(:{self.counter})")
 			all_commits.append({"commit_hash": commit.hexsha, "patch": self})
 		return all_commits
+
+	# The rewrite keeps only the commit message, so the Message-Id moves there: a Link: trailer
+	# if the lore lookup finds the message, else a Message-Id: trailer. A Link: to another message stays.
+	def desc_with_message_id(self) -> str:
+		desc = self.desc if self.desc is not None else ""
+		if self.message_id is None:
+			return desc
+		# A reference is a whole <...> id or word as written, or a path segment of a URL or slashed word (up to its
+		# ? or #), raw or percent-decoded: "fix@example.org" matches neither "prefix=fix@example.org",
+		# <a/fix@example.org> nor <fix%40example.org>.
+		literals, segments = [], []
+		for bracketed in re.findall(r"<([^<>\s]+)>", desc):
+			literals.append(bracketed)
+			if "://" in bracketed:
+				segments.extend(re.split(r"[?#]", bracketed, maxsplit=1)[0].split("/"))
+		for word in re.split(r"[\s\"'()\[\]]+", re.sub(r"<[^<>\s]+>", " ", desc)):
+			word = word.strip(",;")
+			literals.append(word)
+			if "/" in word:
+				segments.extend(re.split(r"[?#]", word, maxsplit=1)[0].split("/"))
+		if self.message_id in literals or any(self.message_id in (seg, urllib.parse.unquote(seg)) for seg in segments):
+			return desc
+		if check_message_id_on_lore and message_id_on_lore(self.message_id):
+			trailer = f"Link: https://patch.msgid.link/{urllib.parse.quote(self.message_id, safe='@+=')}"
+		else:
+			trailer = f"Message-Id: <{self.message_id}>"
+		stripped = re.sub(r"(?:\n[ \t]*)+\Z", "", desc)
+		if stripped.strip() == "":
+			return trailer
+		# git decides whether the text ends in a trailer block, so its trailers stay in that block. The description
+		# has no subject line, so a placeholder one keeps git from taking the first line for it.
+		proc = subprocess.run(
+			["git", "interpret-trailers", "--parse", "--no-divider"],
+			input=f"subject\n\n{stripped}\n", stdout=subprocess.PIPE, stderr=subprocess.PIPE, encoding="utf-8", check=True)
+		if proc.stdout.strip():
+			return f"{stripped}\n{trailer}"
+		return f"{stripped}\n\n{trailer}"
 
 	def patch_rebase_tags_desc(self):
 		tags = {}
@@ -738,6 +835,18 @@ class PatchInPatchFile:
 				ret = ret.replace(tag, f"[{bold} {color}]{tag}[/{bold} {color}]")
 		return ret
 
+	def rich_rejects(self) -> Text:
+		"""Reject hunks as foldable Text, coloured per line like a diff pager."""
+		line_styles = {"+": "green", "-": "red", "@": "cyan"}
+		text = Text()
+		for line in self.rejects.splitlines(keepends=True):
+			text.append(line, style=line_styles.get(line[:1], ""))
+		# Expand on the Text, not the str: rich counts terminal cells, so wide
+		# characters before a tab keep the columns aligned. 4 instead of rich's
+		# default 8 keeps diff indentation readable in a narrow cell.
+		text.expand_tabs(4)
+		return text
+
 	def apply_patch_date_to_files(self, working_dir, options):
 		# The date applied to the patched files is:
 		# 1) The date of the root Makefile
@@ -760,10 +869,13 @@ class PatchInPatchFile:
 			files_to_touch = [f for f in files_to_touch if f not in self.deleted_file_names]
 
 		for file_name in files_to_touch:
-			# log.debug(f"Setting mtime of '{file_name}' to '{final_mtime}'.")
 			file_path = os.path.join(working_dir, file_name)
 			try:
-				os.utime(file_path, (final_mtime, final_mtime))
+				# Only bump mtime; never lower it. Multiple patches may touch the same file,
+				# and a later patch with an older timestamp must not override the timestamp
+				# set by an earlier patch with a newer one (#9028).
+				if final_mtime > os.path.getmtime(file_path):
+					os.utime(file_path, (final_mtime, final_mtime))
 			except FileNotFoundError:
 				log.warning(f"File '{file_path}' not found in patch {self}, can't set mtime.")
 
@@ -772,7 +884,7 @@ def fix_patch_subject(subject):
 	# replace newlines with one space
 	subject = re.sub(r"\s+", " ", subject.strip())
 	# replace every non-printable character with a space
-	subject = re.sub(r"[^\x20-\x7e]", " ", subject)
+	subject = "".join(c if c.isprintable() else " " for c in subject)
 	# replace two consecutive spaces with one
 	subject = re.sub(r" {2}", " ", subject).strip()
 	# remove tags from the beginning of the subject
@@ -849,9 +961,43 @@ def export_commit_as_patch(repo: git.Repo, commit: str):
 	return rewritten_indexes
 
 
-# Hack
-def downgrade_to_ascii(utf8: str) -> str:
-	return unidecode(utf8)
+def header_to_str(value) -> "str | None":
+	# mailbox.mbox parses with the legacy compat32 policy, so a mail header that
+	# carries raw (non-RFC2047) UTF-8 - e.g. `From: Michał Dziękoński <...>` - comes
+	# back as an email.header.Header tagged 'unknown-8bit' instead of a str, and the
+	# downstream re.match() blows up with "expected string or bytes-like object, got
+	# 'Header'". Decode such headers as UTF-8 (like git mailinfo does) so patches with
+	# non-ASCII authors parse instead of aborting the whole kernel build.
+	if value is None or isinstance(value, str):
+		return value
+	try:
+		decoded_parts = email.header.decode_header(value)
+	except email.errors.HeaderParseError:
+		# A malformed encoded-word (e.g. bad base64) makes decode_header() itself raise,
+		# before the per-part loop can run. Fall back to the raw string form rather than
+		# aborting the whole build; downstream parsing already tolerates mangled text.
+		return str(value)
+	parts = []
+	for data, enc in decoded_parts:
+		if isinstance(data, bytes):
+			if enc is None or enc.lower() in ("unknown-8bit", "x-unknown", "unknown"):
+				enc = "utf-8"
+			try:
+				parts.append(data.decode(enc, "replace"))
+			except LookupError:
+				parts.append(data.decode("utf-8", "replace"))
+		else:
+			parts.append(data)
+	return "".join(parts)
+
+
+# What Python leaves in a string in place of bytes it could not decode.
+REGEX_BROKEN_UTF8 = re.compile("[\ufffd\ud800-\udfff]")
+
+
+# Convert text with undecodable bytes to ASCII; keep all other text as it is.
+def clean_broken_utf8(text: str) -> str:
+	return unidecode(text) if REGEX_BROKEN_UTF8.search(text) else text
 
 
 def remove_quotes(utf8: str) -> str:
@@ -900,6 +1046,10 @@ def perform_git_archeology(
 	all_commits: list = []
 	for found_file in patch_file_paths:
 		relative_file_path = os.path.relpath(found_file, base_armbian_src_dir)
+		if relative_file_path.startswith(".."):
+			# Not in the repo at all (eg: a patch in an USERPATCHES_PATH elsewhere); git has no history for it, and would bomb.
+			log.info(f"- Skipping archeology for {found_file}, it is outside of the repo")
+			continue
 		hexshas = armbian_git_repo.git.log('--pretty=%H', '--follow', '--find-copies-harder', '--', relative_file_path) \
 			.split('\n')
 		log.info(f"- Trying to recover description for {relative_file_path} from {len(hexshas)} commits")
@@ -952,13 +1102,13 @@ def perform_git_archeology(
 			""
 		])
 
-	patch.desc = downgrade_to_ascii("\n".join([f"> X-Git-Archeology: {line}" for line in other_suspects_desc]))
+	patch.desc = clean_broken_utf8("\n".join([f"> X-Git-Archeology: {line}" for line in other_suspects_desc]))
 
 	if patch.subject is None:
-		patch.subject = downgrade_to_ascii("[ARCHEOLOGY] " + main_suspect_subject)
+		patch.subject = clean_broken_utf8("[ARCHEOLOGY] " + main_suspect_subject)
 	if patch.date is None:
 		patch.date = main_suspect.committed_datetime
 	if patch.from_name is None or patch.from_email is None:
-		patch.from_name, patch.from_email = downgrade_to_ascii(
+		patch.from_name, patch.from_email = clean_broken_utf8(
 			main_suspect.author.name), main_suspect.author.email
 	return True

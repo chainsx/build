@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-2.0
 #
-# Copyright (c) 2013-2023 Igor Pecovnik, igor@armbian.com
+# Copyright (c) 2013-2026 Igor Pecovnik, igor@armbian.com
 #
 # This file is a part of the Armbian Build Framework
 # https://github.com/armbian/build/
@@ -42,16 +42,25 @@ function run_memoized() {
 
 	declare -i memoize_cache_ttl=${memoize_cache_ttl:-3600} # 1 hour default; can be overriden from outer scope
 
-	# Lock...
-	exec {lock_fd}> "${disk_cache_file}.lock" || exit_with_error "failed to lock"
-	flock "${lock_fd}" || exit_with_error "flock() failed"
-	display_alert "Lock obtained" "${disk_cache_file}.lock" "debug"
+	exec {lock_fd}> "${disk_cache_file}.lock" || exit_with_error "failed to open lock file"
+	# MEMOIZE_FLOCK_WAIT_INTERVAL: seconds between messages; MEMOIZE_FLOCK_MAX_WAIT: 0 waits as long as it takes.
+	wait_for_flock "${lock_fd}" "another build may be running; check: docker ps -a | grep armbian" \
+		"${MEMOIZE_FLOCK_WAIT_INTERVAL:-10}" "${MEMOIZE_FLOCK_MAX_WAIT:-0}"
 
 	if [[ -f "${disk_cache_file}" ]]; then
 		declare disk_cache_file_mtime_seconds
 		disk_cache_file_mtime_seconds="$(stat -c %Y "${disk_cache_file}")"
-		# if disk_cache_file is older than the ttl, delete it and continue.
+		declare cache_is_stale="no"
 		if [[ "${disk_cache_file_mtime_seconds}" -lt "$(($(date +%s) - memoize_cache_ttl))" ]]; then
+			cache_is_stale="yes"
+		fi
+		# OFFLINE_WORK: serve any cached entry regardless of TTL — the alternative is
+		# a network call that will fail (#6439). Surface that we're using a stale entry.
+		if [[ "${cache_is_stale}" == "yes" && "${OFFLINE_WORK}" == "yes" ]]; then
+			display_alert "OFFLINE_WORK: using stale cache" "${var_n}" "info"
+			cache_is_stale="no"
+		fi
+		if [[ "${cache_is_stale}" == "yes" ]]; then
 			display_alert "Deleting stale cache file" "${disk_cache_file}" "debug"
 			rm -f "${disk_cache_file}"
 		else
@@ -59,6 +68,7 @@ function run_memoized() {
 			display_alert "Using cached" "${var_n}" "info"
 			# shellcheck disable=SC1090 # yep, I'm sourcing the cache here. produced below.
 			source "${disk_cache_file}"
+			flock -u "${lock_fd}"
 			return 0
 		fi
 	fi

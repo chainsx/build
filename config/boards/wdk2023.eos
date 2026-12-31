@@ -1,11 +1,12 @@
-# Qualcomm Snapdragon 8cx Gen 3 Adreno 690 Qualcomm WCN6855 Wi-Fi 6E Bluetooth 5.1
+# Qualcomm SC8280XP Snapdragon 8cx Gen 3 octa core 32GB RAM 512GB NVMe GBE WiFi6/BT 3x USB-A 2x USB-C miniDP
 declare -g BOARD_NAME="Windows Dev Kit 2023"
+declare -g BOARD_VENDOR="generic"
 declare -g BOARDFAMILY="uefi-arm64"
 declare -g BOARD_MAINTAINER=""
+declare -g INTRODUCED="2023"
 declare -g KERNEL_TARGET="wdk2023"
 declare -g BRANCH="wdk2023"
 
-declare -g BOOT_LOGO=desktop
 
 # This board boots via EFI/Grub, but requires a DTB to be passed, from Grub, to the Kernel.
 declare -g GRUB_CMDLINE_LINUX_DEFAULT="efi=noruntime clk_ignore_unused pd_ignore_unused arm64.nopauth iommu.passthrough=0 iommu.strict=0 pcie_aspm.policy=powersupersave"

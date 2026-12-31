@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Xilin Wu <sophon@radxa.com>
+Date: Mon, 8 Jun 2026 17:23:59 +0800
+Subject: arm64: dts: qcom: qcs6490-radxa-dragon-q6a: Switch to use Iris HFI
+ Gen2 firmware
+
+The HFI Gen2 firmware used on this platform is larger than the original
+video firmware carveout, so replace the original 5 MiB video region with
+a 7 MiB region.
+
+Pass the firmware carveout to the video codec node. The driver reserves the
+Iris IOVA range itself since Linux 7.3.8, so the device tree no longer does.
+
+Signed-off-by: Xilin Wu <sophon@radxa.com>
+[SuperKali: drop the video_mem move, the reserved-memory patch already places it at 0x85b00000]
+Signed-off-by: SuperKali <hello@superkali.me>
+(cherry picked from commit b1446e9db4e8ac1de3b2179447286ed1442af87a)
+---
+ arch/arm64/boot/dts/qcom/qcs6490-radxa-dragon-q6a.dts | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/arch/arm64/boot/dts/qcom/qcs6490-radxa-dragon-q6a.dts b/arch/arm64/boot/dts/qcom/qcs6490-radxa-dragon-q6a.dts
+index 111111111111..222222222222 100644
+--- a/arch/arm64/boot/dts/qcom/qcs6490-radxa-dragon-q6a.dts
++++ b/arch/arm64/boot/dts/qcom/qcs6490-radxa-dragon-q6a.dts
+@@ -1206,6 +1206,9 @@ &usb_2_hsphy {
+ };
+ 
+ &venus {
++	firmware-name = "qcom/vpu/vpu20_p1_gen2_s6.mbn";
++	memory-region = <&video_mem>;
++
+ 	status = "okay";
+ };
+ 
+-- 
+Armbian
+

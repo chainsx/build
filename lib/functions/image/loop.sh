@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-2.0
 #
-# Copyright (c) 2013-2023 Igor Pecovnik, igor@armbian.com
+# Copyright (c) 2013-2026 Igor Pecovnik, igor@armbian.com
 #
 # This file is a part of the Armbian Build Framework
 # https://github.com/armbian/build/
@@ -11,6 +11,7 @@
 # check_loop_device <device_node>
 #
 function check_loop_device() {
+	local device="${1}" # $device is local to check_loop_device_internal; keep our own for the error message
 	do_with_retries 5 check_loop_device_internal "${@}" || {
 		exit_with_error "Device node ${device} does not exist after 5 tries."
 	}
@@ -20,6 +21,21 @@ function check_loop_device() {
 function check_loop_device_internal() {
 	local device="${1}"
 	display_alert "Checking loop device" "${device}" "debug"
+
+	# In a container, /dev is private and can keep stale partition nodes. The kernel reuses
+	# partition minors, so a stale node can point to a partition of another image.
+	# Only loop partitions; mapped devices (LVM, LUKS) under /dev/mapper are not on the host.
+	if [[ $CONTAINER_COMPAT == yes && "${device}" =~ ^/dev/loop[0-9]+p[0-9]+$ && -b "${device}" ]]; then
+		if [[ ! -b "/tmp/${device}" ]]; then
+			display_alert "Removing stale device node" "${device}: not on host" "warn"
+			run_host_command_logged rm -f "${device}"
+			return 1
+		elif [[ "$(stat -c '%t:%T' "${device}")" != "$(stat -c '%t:%T' "/tmp/${device}")" ]]; then
+			display_alert "Removing stale device node" "${device}: $(stat -c '%t:%T' "${device}") != host $(stat -c '%t:%T' "/tmp/${device}")" "warn"
+			run_host_command_logged rm -f "${device}" || return 1
+		fi
+	fi
+
 	if [[ ! -b "${device}" ]]; then
 		if [[ $CONTAINER_COMPAT == yes && -b "/tmp/${device}" ]]; then
 			display_alert "Creating device node" "${device}"

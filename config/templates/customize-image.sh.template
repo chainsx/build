@@ -19,26 +19,27 @@ BUILD_DESKTOP=$4
 
 Main() {
 	case $RELEASE in
-		stretch)
+		trixie)
 			# your code here
 			# InstallOpenMediaVault # uncomment to get an OMV 4 image
 			;;
-		buster)
+		forky)
 			# your code here
 			;;
-		bullseye)
+		noble)
 			# your code here
 			;;
-		bionic)
-			# your code here
-			;;
-		focal)
+		resolute)
 			# your code here
 			;;
 	esac
 } # Main
 
 InstallOpenMediaVault() {
+	# # # # #
+	# ATTENTION: This sample code is quite outdated but
+	# should still give you the idea about how things work.
+	# # # # #
 	# use this routine to create a Debian based fully functional OpenMediaVault
 	# image (OMV 3 on Jessie, OMV 4 with Stretch). Use of mainline kernel highly
 	# recommended!
@@ -111,7 +112,7 @@ InstallOpenMediaVault() {
 
 	# install OMV extras, enable folder2ram and tweak some settings
 	FILE=$(mktemp)
-	wget "$OMV_EXTRAS_URL" -qO $FILE && dpkg -i $FILE
+	curl "$OMV_EXTRAS_URL" -fLso "$FILE" && dpkg -i "$FILE"
 	
 	/usr/sbin/omv-update
 	# Install flashmemory plugin and netatalk by default, use nice logo for the latter,
@@ -208,8 +209,9 @@ InstallOpenMediaVault() {
 
 	# Fix little python bug upstream Debian 9 obviously ignores
 	if [ -f /usr/lib/python3.5/weakref.py ]; then
-		wget -O /usr/lib/python3.5/weakref.py \
-		https://raw.githubusercontent.com/python/cpython/9cd7e17640a49635d1c1f8c2989578a8fc2c1de6/Lib/weakref.py
+		GITREF="9cd7e17640a49635d1c1f8c2989578a8fc2c1de6"
+		curl -fLo /usr/lib/python3.5/weakref.py \
+			"https://raw.githubusercontent.com/python/cpython/${GITREF}/Lib/weakref.py"
 	fi
 
 	# clean up and force password change on first boot
@@ -226,7 +228,7 @@ UnattendedStorageBenchmark() {
 
 	apt-get -qq install time
 
-	wget -qO /usr/local/bin/sd-card-bench.sh https://raw.githubusercontent.com/ThomasKaiser/sbc-bench/master/sd-card-bench.sh
+	curl -fLso /usr/local/bin/sd-card-bench.sh "https://raw.githubusercontent.com/ThomasKaiser/sbc-bench/master/sd-card-bench.sh"
 	chmod 755 /usr/local/bin/sd-card-bench.sh
 
 	sed -i '/^exit\ 0$/i \

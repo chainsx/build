@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-2.0
 #
-# Copyright (c) 2013-2023 Igor Pecovnik, igor@armbian.com
+# Copyright (c) 2013-2026 Igor Pecovnik, igor@armbian.com
 #
 # This file is a part of the Armbian Build Framework
 # https://github.com/armbian/build/
@@ -51,7 +51,6 @@ function prepare_partitions() {
 	else
 		display_alert "e2fsprogs version" "$e2fsprogs_version does not support orphan_file" "info"
 	fi
-
 	# mkopts[fat] is empty
 	# mkopts[ext2] is empty
 	# mkopts[f2fs] is empty
@@ -59,6 +58,10 @@ function prepare_partitions() {
 	# mkopts[nilfs2] is empty
 	# mkopts[xfs] is empty
 	# mkopts[nfs] is empty
+
+	if [[ -n "$BTRFS_CHECKSUM" ]]; then
+		mkopts[btrfs]+=" --checksum=$BTRFS_CHECKSUM "
+	fi
 
 	mkopts_label[ext4]='-L '
 	mkopts_label[ext2]='-L '
@@ -78,7 +81,7 @@ function prepare_partitions() {
 	mkfs[xfs]=xfs
 	# mkfs[nfs] is empty
 
-	mountopts[ext4]=',commit=120,errors=remount-ro' # EXT4 default: 5 (https://www.man7.org/linux/man-pages/man5/ext4.5.html)
+	mountopts[ext4]=',errors=remount-ro' # commit= comes from the tuning profile (TUNING_PROFILE), applied on first boot
 	# mountopts[ext2] is empty
 	# mountopts[fat] is empty
 	# mountopts[f2fs] is empty
@@ -88,7 +91,14 @@ function prepare_partitions() {
 	# mountopts[nfs] is empty
 
 	# default BOOTSIZE to use if not specified
-	DEFAULT_BOOTSIZE=256 # MiB
+	# One arm64 kernel in /boot is about 270 MiB: Image, initrd and uInitrd, and
+	# the DTBs of all vendors. A kernel upgrade keeps two kernels for a moment.
+	DEFAULT_BOOTSIZE=1024 # MiB
+	# FAT32 /boot has no symlinks, so the kernel package copies the image into
+	# place rather than linking it: /boot has to hold both vmlinuz-<ver> and the
+	# copy u-boot boots. 512 MiB does not fit that for two installed branches on
+	# arm64, which is what leaves a kernel package stuck in iF.
+	DEFAULT_BOOTSIZE_FAT=1024 # MiB
 	SECTOR_SIZE=${SECTOR_SIZE:-512}
 	# size of UEFI partition. 0 for no UEFI. Don't mix UEFISIZE>0 and BOOTSIZE>0
 	UEFISIZE=${UEFISIZE:-0}
@@ -113,10 +123,16 @@ function prepare_partitions() {
 	fi
 	# Check if we need boot partition
 	# Specialized storage extensions like cryptroot or lvm may require a boot partition
-	if [[ $BOOTSIZE != "0" && (-n $BOOTFS_TYPE || $ROOTFS_TYPE != ext4 || $BOOTPART_REQUIRED == yes) ]]; then
+	if [[ $BOOTSIZE != "0" && (-n $BOOTFS_TYPE || $BOOTPART_REQUIRED == yes) ]]; then
 		local bootpart=$((next++))
 		local bootfs=${BOOTFS_TYPE:-ext4}
-		[[ -z $BOOTSIZE || $BOOTSIZE -le 8 ]] && BOOTSIZE=${DEFAULT_BOOTSIZE}
+		if [[ -z $BOOTSIZE || $BOOTSIZE -le 8 ]]; then
+			if [[ $bootfs == fat ]]; then
+				BOOTSIZE=${DEFAULT_BOOTSIZE_FAT}
+			else
+				BOOTSIZE=${DEFAULT_BOOTSIZE}
+			fi
+		fi
 	else
 		BOOTSIZE=0
 	fi
@@ -143,9 +159,28 @@ function prepare_partitions() {
 	if [[ -n $FIXED_IMAGE_SIZE && $FIXED_IMAGE_SIZE =~ ^[0-9]+$ ]]; then
 		display_alert "Using user-defined image size" "$FIXED_IMAGE_SIZE MiB" "info"
 		sdsize=$FIXED_IMAGE_SIZE
-		# basic sanity check
-		if [[ $ROOTFS_TYPE != nfs && $ROOTFS_TYPE != btrfs && $sdsize -lt $rootfs_size ]]; then
-			exit_with_error "User defined image size is too small" "$sdsize <= $rootfs_size"
+		# basic sanity check: the partitions must fit. With nfs, /boot takes the
+		# rest of the image. btrfs compresses the rootfs: no root minimum.
+		local needed=$((OFFSET + UEFISIZE))
+		[[ -n $biospart ]] && needed=$((needed + BIOSSIZE))
+		[[ $ROOTFS_TYPE != nfs ]] && needed=$((needed + BOOTSIZE))
+		if [[ $ROOTFS_TYPE != nfs ]]; then
+			# The files of the EFI and /boot partitions are not on root. Each must fit its partition.
+			local efi_files=0 boot_files=0 efi_dir="${UEFI_MOUNT_POINT:-}"
+			if [[ -n $uefipart && -n $efi_dir && -d "${SDCARD}${efi_dir}" ]]; then
+				efi_files=$(du --apparent-size -sm "${SDCARD}${efi_dir}" | cut -f1)
+				((efi_files <= UEFISIZE)) || exit_with_error "EFI partition is too small" "${efi_dir}: ${efi_files} MiB of files, UEFISIZE=${UEFISIZE} MiB"
+			fi
+			if [[ -n $bootpart && -d "${SDCARD}/boot" ]]; then
+				boot_files=$(du --apparent-size -sm "${SDCARD}/boot" | cut -f1)
+				# An EFI partition inside /boot (/boot/efi) is counted once.
+				[[ $efi_dir == /boot/* ]] && boot_files=$((boot_files - efi_files))
+				((boot_files <= BOOTSIZE)) || exit_with_error "/boot partition is too small" "${boot_files} MiB of files, BOOTSIZE=${BOOTSIZE} MiB"
+			fi
+			[[ $ROOTFS_TYPE != btrfs ]] && needed=$((needed + rootfs_size - efi_files - boot_files))
+		fi
+		if [[ $sdsize -lt $needed ]]; then
+			exit_with_error "User defined image size is too small" "FIXED_IMAGE_SIZE=$sdsize MiB, needs at least $needed MiB (OFFSET=$OFFSET BIOSSIZE=$BIOSSIZE UEFISIZE=$UEFISIZE BOOTSIZE=$BOOTSIZE)"
 		fi
 	else
 		local imagesize=$(($rootfs_size + $OFFSET + $BOOTSIZE + $UEFISIZE + $EXTRA_ROOTFS_MIB_SIZE)) # MiB
@@ -247,8 +282,14 @@ function prepare_partitions() {
 
 		# Check sfdisk version to determine if --sector-size is supported
 		sfdisk_version=$(sfdisk --version | awk '/util-linux/ {print $NF}')
-		sfdisk_version_num=$(echo "$sfdisk_version" | awk -F. '{printf "%d%02d%02d\n", $1, $2, $3}')
-		if [ "$sfdisk_version_num" -ge "24100" ]; then
+		IFS=. read -r _sfd_maj _sfd_min _sfd_patch _ <<< "${sfdisk_version}"
+		# Strip any non-numeric suffix (e.g. "2.41-rc1" -> minor "41", not "41-rc1")
+		# so `printf %d` never bombs under `set -e` on prerelease util-linux builds.
+		_sfd_maj="${_sfd_maj%%[!0-9]*}"
+		_sfd_min="${_sfd_min%%[!0-9]*}"
+		_sfd_patch="${_sfd_patch%%[!0-9]*}"
+		printf -v sfdisk_version_num '%d%02d%02d' "${_sfd_maj:-0}" "${_sfd_min:-0}" "${_sfd_patch:-0}"
+		if [[ "$sfdisk_version_num" -ge "24100" ]]; then
 			echo "${partition_script_output}" | run_host_command_logged sfdisk --sector-size "$SECTOR_SIZE" "${SDCARD}".raw || exit_with_error "Partitioning failed!"
 		else
 			echo "${partition_script_output}" | run_host_command_logged sfdisk "${SDCARD}".raw || exit_with_error "Partitioning failed!"
@@ -267,7 +308,7 @@ function prepare_partitions() {
 
 	declare -g LOOP
 	#--partscan is using to force the kernel for scaning partition table in preventing of partprobe errors
-	if [ "$sfdisk_version_num" -ge "24100" ]; then
+	if [[ "$sfdisk_version_num" -ge "24100" ]]; then
 		LOOP=$(losetup --show --partscan --find -b "$SECTOR_SIZE" "${SDCARD}".raw) || exit_with_error "Unable to find free loop device"
 	else
 		LOOP=$(losetup --show --partscan --find "${SDCARD}".raw) || exit_with_error "Unable to find free loop device"
@@ -284,7 +325,7 @@ function prepare_partitions() {
 	check_loop_device "${LOOP}" # check again, now it has to have a size! otherwise wait.
 
 	# stage: create fs, mount partitions, create fstab
-	rm -f $SDCARD/etc/fstab
+	rm -f "${SDCARD}/etc/fstab"
 
 	declare root_part_uuid="uninitialized"
 
@@ -316,73 +357,93 @@ function prepare_partitions() {
 		wait_for_disk_sync "after mkfs" # force writes to be really flushed
 
 		# store in readonly global for usage in later hooks
-		root_part_uuid="$(blkid -s UUID -o value ${LOOP}p${rootpart})"
+		root_part_uuid="$(blkid -s UUID -o value "${LOOP}p${rootpart}")"
 		declare -g -r ROOT_PART_UUID="${root_part_uuid}"
 
 		display_alert "Mounting rootfs" "$rootdevice (UUID=${ROOT_PART_UUID})"
-		run_host_command_logged mount ${fscreateopt} $rootdevice $MOUNT/
+		# shellcheck disable=SC2086 # fscreateopt must word-split ("-o" and "compress-force=..." as two args) or be empty
+		run_host_command_logged mount ${fscreateopt} "$rootdevice" "$MOUNT"/
 
 		# create fstab (and crypttab) entry
 		if [[ $CRYPTROOT_ENABLE == yes ]]; then
+			luks_key_file="none"
+			if [[ $CRYPTROOT_AUTOUNLOCK == yes ]]; then
+				luks_key_file="/etc/rootfs.key"
+				display_alert "Saving rootfs.key and configuration for autounlock" "(location=${luks_key_file})"
+				mv "${cryptroot_autounlock_key_file:?}" "${SDCARD}${luks_key_file}"
+				mkdir -p "${SDCARD}/etc/initramfs-tools/conf.d/"
+				echo "UMASK=0077" > "${SDCARD}/etc/initramfs-tools/conf.d/key-umask.conf"
+				echo "" >> "${SDCARD}/etc/cryptsetup-initramfs/conf-hook"
+				echo "KEYFILE_PATTERN=${luks_key_file}" >> "${SDCARD}/etc/cryptsetup-initramfs/conf-hook"
+				# All copies of the image share this key. The user makes new keys
+				# with armbian-config (armbian-luks-rekey). It is not automatic.
+			fi
 			# map the LUKS container partition via its UUID to be the 'cryptroot' device
-			physical_root_part_uuid="$(blkid -s UUID -o value $physical_rootdevice)"
-			echo "$CRYPTROOT_MAPPER UUID=${physical_root_part_uuid} none luks" >> $SDCARD/etc/crypttab
-			run_host_command_logged cat $SDCARD/etc/crypttab
+			physical_root_part_uuid="$(blkid -s UUID -o value "$physical_rootdevice")"
+			echo "$CRYPTROOT_MAPPER UUID=${physical_root_part_uuid} ${luks_key_file} luks,initramfs" >> "${SDCARD}/etc/crypttab"
+			run_host_command_logged cat "${SDCARD}/etc/crypttab"
 		fi
 
 		if [[ $ROOTFS_TYPE == btrfs ]]; then
 			btrfs_root_subvolume="${BTRFS_ROOT_SUBVOLUME:-@}"
-			mountopts[$ROOTFS_TYPE]='commit=120'
-			run_host_command_logged btrfs subvolume create $MOUNT/$btrfs_root_subvolume
+			run_host_command_logged btrfs subvolume create "$MOUNT/$btrfs_root_subvolume"
 			# getting the subvolume id of the newly created volume @ to install it
 			# as the default volume for mounting without explicit reference
 
-			run_host_command_logged "btrfs subvolume set-default $MOUNT/$btrfs_root_subvolume"
+			run_host_command_logged btrfs subvolume set-default "$MOUNT/$btrfs_root_subvolume"
 
 			call_extension_method "btrfs_root_add_subvolumes" <<- 'BTRFS_ROOT_ADD_SUBVOLUMES'
-				# *custom post btrfs rootfs creation hook*
-				# Called if rootfs btrfs after creating the subvolume "@" for rootfs
-				# Used to create other separate btrfs subvolume if needed.
-				# Mountpoints and fstab records should be created too.
+				custom post-btrfs-rootfs-creation hook
+				Called when the rootfs is btrfs, right after the `@` subvolume is created, so an
+				extension can add other separate btrfs subvolumes (creating their mountpoints and
+				fstab entries too). Example:
+				```
 				run_host_command_logged btrfs subvolume create $MOUNT/@home
 				run_host_command_logged btrfs subvolume create $MOUNT/@var
 				run_host_command_logged btrfs subvolume create $MOUNT/@var_log
 				run_host_command_logged btrfs subvolume create $MOUNT/@var_cache
 				run_host_command_logged btrfs subvolume create $MOUNT/@srv
+				```
 			BTRFS_ROOT_ADD_SUBVOLUMES
 
-			run_host_command_logged umount $rootdevice
+			run_host_command_logged umount "$rootdevice"
 			display_alert "Remounting rootfs" "$rootdevice (UUID=${ROOT_PART_UUID})"
-			run_host_command_logged mount -odefaults,${mountopts[$ROOTFS_TYPE]} ${fscreateopt} $rootdevice $MOUNT/
+			# shellcheck disable=SC2086 # fscreateopt must word-split ("-o" and "compress-force=..." as two args) or be empty
+			run_host_command_logged mount -odefaults${mountopts[$ROOTFS_TYPE]} ${fscreateopt} "$rootdevice" "$MOUNT"/
 		fi
-		rootfs="UUID=$(blkid -s UUID -o value $rootdevice)"
-		echo "$rootfs / ${mkfs[$ROOTFS_TYPE]} defaults,${mountopts[$ROOTFS_TYPE]} 0 1" >> $SDCARD/etc/fstab
+		rootfs="UUID=$(blkid -s UUID -o value "$rootdevice")"
+		echo "$rootfs / ${mkfs[$ROOTFS_TYPE]} defaults${mountopts[$ROOTFS_TYPE]} 0 1" >> "${SDCARD}/etc/fstab"
 		if [[ $ROOTFS_TYPE == btrfs ]]; then
 			call_extension_method "btrfs_root_add_subvolumes_fstab" <<- 'BTRFS_ROOT_ADD_SUBVOLUMES_FSTAB'
+				custom hook to add the btrfs subvolume fstab entries
+				Called after `btrfs_root_add_subvolumes`, to mount the extra subvolumes and write
+				their `/etc/fstab` entries. Example:
+				```
 				run_host_command_logged mkdir -p $MOUNT/home
-				run_host_command_logged mount -odefaults,${mountopts[$ROOTFS_TYPE]},subvol=@home $rootdevice $MOUNT/home
-				echo "$rootfs /home btrfs defaults,${mountopts[$ROOTFS_TYPE]},subvol=@home 0 2" >> $SDCARD/etc/fstab
+				run_host_command_logged mount -odefaults${mountopts[$ROOTFS_TYPE]},subvol=@home $rootdevice $MOUNT/home
+				echo "$rootfs /home btrfs defaults${mountopts[$ROOTFS_TYPE]},subvol=@home 0 2" >> $SDCARD/etc/fstab
 				run_host_command_logged mkdir -p $MOUNT/var
-				run_host_command_logged mount -odefaults,${mountopts[$ROOTFS_TYPE]},subvol=@var $rootdevice $MOUNT/var
-				echo "$rootfs /var btrfs defaults,${mountopts[$ROOTFS_TYPE]},subvol=@var 0 2" >> $SDCARD/etc/fstab
+				run_host_command_logged mount -odefaults${mountopts[$ROOTFS_TYPE]},subvol=@var $rootdevice $MOUNT/var
+				echo "$rootfs /var btrfs defaults${mountopts[$ROOTFS_TYPE]},subvol=@var 0 2" >> $SDCARD/etc/fstab
 				run_host_command_logged mkdir -p $MOUNT/var/log
-				run_host_command_logged mount -odefaults,${mountopts[$ROOTFS_TYPE]},subvol=@var_log $rootdevice $MOUNT/var/log
-				echo "$rootfs /var/log btrfs defaults,${mountopts[$ROOTFS_TYPE]},subvol=@var_log 0 2" >> $SDCARD/etc/fstab
+				run_host_command_logged mount -odefaults${mountopts[$ROOTFS_TYPE]},subvol=@var_log $rootdevice $MOUNT/var/log
+				echo "$rootfs /var/log btrfs defaults${mountopts[$ROOTFS_TYPE]},subvol=@var_log 0 2" >> $SDCARD/etc/fstab
 				run_host_command_logged mkdir -p $MOUNT/var/cache
-				run_host_command_logged mount -odefaults,${mountopts[$ROOTFS_TYPE]},subvol=@var_cache $rootdevice $MOUNT/var/cache
-				echo "$rootfs /var/cache btrfs defaults,${mountopts[$ROOTFS_TYPE]},subvol=@var_cache 0 2" >> $SDCARD/etc/fstab
+				run_host_command_logged mount -odefaults${mountopts[$ROOTFS_TYPE]},subvol=@var_cache $rootdevice $MOUNT/var/cache
+				echo "$rootfs /var/cache btrfs defaults${mountopts[$ROOTFS_TYPE]},subvol=@var_cache 0 2" >> $SDCARD/etc/fstab
 				run_host_command_logged mkdir -p  $MOUNT/srv
-				run_host_command_logged mount -odefaults,${mountopts[$ROOTFS_TYPE]},subvol=@srv $rootdevice $MOUNT/srv
-				echo "$rootfs /srv btrfs defaults,${mountopts[$ROOTFS_TYPE]},subvol=@srv 0 2" >> $SDCARD/etc/fstab
+				run_host_command_logged mount -odefaults${mountopts[$ROOTFS_TYPE]},subvol=@srv $rootdevice $MOUNT/srv
+				echo "$rootfs /srv btrfs defaults${mountopts[$ROOTFS_TYPE]},subvol=@srv 0 2" >> $SDCARD/etc/fstab
+				```
 			BTRFS_ROOT_ADD_SUBVOLUMES_FSTAB
 		fi
 
-		run_host_command_logged cat $SDCARD/etc/fstab
+		run_host_command_logged cat "${SDCARD}/etc/fstab"
 
 	else
 		# update_initramfs will fail if /lib/modules/ doesn't exist
-		mount --bind --make-private $SDCARD $MOUNT/
-		echo "/dev/nfs / nfs defaults 0 0" >> $SDCARD/etc/fstab
+		mount --bind --make-private "$SDCARD" "$MOUNT"/
+		echo "/dev/nfs / nfs defaults 0 0" >> "${SDCARD}/etc/fstab"
 	fi
 
 	##
@@ -391,10 +452,11 @@ function prepare_partitions() {
 	if [[ -n $bootpart ]]; then
 		display_alert "Creating /boot" "$bootfs on ${LOOP}p${bootpart}"
 		check_loop_device "${LOOP}p${bootpart}"
-		run_host_command_logged mkfs.${mkfs[$bootfs]} ${mkopts[$bootfs]} ${mkopts_label[$bootfs]:+${mkopts_label[$bootfs]}"$BOOT_FS_LABEL"} ${LOOP}p${bootpart}
-		mkdir -p $MOUNT/boot/
-		run_host_command_logged mount ${LOOP}p${bootpart} $MOUNT/boot/
-		echo "UUID=$(blkid -s UUID -o value ${LOOP}p${bootpart}) /boot ${mkfs[$bootfs]} defaults${mountopts[$bootfs]} 0 2" >> $SDCARD/etc/fstab
+		# shellcheck disable=SC2086 # mkopts must word-split into separate arguments (e.g. "-q -m 2" → two args)
+		run_host_command_logged "mkfs.${mkfs[$bootfs]}" ${mkopts[$bootfs]} ${mkopts_label[$bootfs]:+${mkopts_label[$bootfs]}"$BOOT_FS_LABEL"} "${LOOP}p${bootpart}"
+		mkdir -p "$MOUNT/boot/"
+		run_host_command_logged mount "${LOOP}p${bootpart}" "$MOUNT/boot/"
+		echo "UUID=$(blkid -s UUID -o value "${LOOP}p${bootpart}") /boot ${mkfs[$bootfs]} defaults${mountopts[$bootfs]} 0 2" >> "${SDCARD}/etc/fstab"
 	fi
 
 	##
@@ -403,17 +465,17 @@ function prepare_partitions() {
 	if [[ -n $uefipart ]]; then
 		display_alert "Creating EFI partition" "FAT32 ${UEFI_MOUNT_POINT} on ${LOOP}p${uefipart} label ${UEFI_FS_LABEL}"
 		check_loop_device "${LOOP}p${uefipart}"
-		run_host_command_logged mkfs.fat -F32 -n "${UEFI_FS_LABEL^^}" ${LOOP}p${uefipart} 2>&1 # "^^" makes variable UPPERCASE, required for FAT32.
+		run_host_command_logged mkfs.fat -F32 -n "${UEFI_FS_LABEL^^}" "${LOOP}p${uefipart}" 2>&1 # "^^" makes variable UPPERCASE, required for FAT32.
 		mkdir -p "${MOUNT}${UEFI_MOUNT_POINT}"
-		run_host_command_logged mount ${LOOP}p${uefipart} "${MOUNT}${UEFI_MOUNT_POINT}"
+		run_host_command_logged mount "${LOOP}p${uefipart}" "${MOUNT}${UEFI_MOUNT_POINT}"
 
 		# Allow skipping the fstab entry for the EFI partition if UEFI_MOUNT_POINT_SKIP_FSTAB=yes; add comments instead if so
 		if [[ "${UEFI_MOUNT_POINT_SKIP_FSTAB:-"no"}" == "yes" ]]; then
 			display_alert "Skipping EFI partition in fstab" "UEFI_MOUNT_POINT_SKIP_FSTAB=${UEFI_MOUNT_POINT_SKIP_FSTAB}" "debug"
 			echo "# /boot/efi fstab commented out due to UEFI_MOUNT_POINT_SKIP_FSTAB=${UEFI_MOUNT_POINT_SKIP_FSTAB}"
-			echo "# UUID=$(blkid -s UUID -o value ${LOOP}p${uefipart}) ${UEFI_MOUNT_POINT} vfat defaults 0 2" >> $SDCARD/etc/fstab
+			echo "# UUID=$(blkid -s UUID -o value "${LOOP}p${uefipart}") ${UEFI_MOUNT_POINT} vfat defaults 0 2" >> "${SDCARD}/etc/fstab"
 		else
-			echo "UUID=$(blkid -s UUID -o value ${LOOP}p${uefipart}) ${UEFI_MOUNT_POINT} vfat defaults 0 2" >> $SDCARD/etc/fstab
+			echo "UUID=$(blkid -s UUID -o value "${LOOP}p${uefipart}") ${UEFI_MOUNT_POINT} vfat defaults 0 2" >> "${SDCARD}/etc/fstab"
 		fi
 	fi
 	##
@@ -421,7 +483,7 @@ function prepare_partitions() {
 	##
 
 	display_alert "Writing /tmp as tmpfs in chroot fstab" "$SDCARD/etc/fstab" "debug"
-	echo "tmpfs /tmp tmpfs defaults,nosuid 0 0" >> $SDCARD/etc/fstab
+	echo "tmpfs /tmp tmpfs defaults,nosuid,nodev 0 0" >> "${SDCARD}/etc/fstab"
 
 	call_extension_method "format_partitions" <<- 'FORMAT_PARTITIONS'
 		*if you created your own partitions, this would be a good time to format them*
@@ -432,47 +494,47 @@ function prepare_partitions() {
 	if [[ -f $SDCARD/boot/armbianEnv.txt ]]; then
 		display_alert "Found armbianEnv.txt" "${SDCARD}/boot/armbianEnv.txt" "debug"
 		if [[ $CRYPTROOT_ENABLE == yes ]]; then
-			echo "rootdev=$rootdevice cryptdevice=UUID=${physical_root_part_uuid}:$CRYPTROOT_MAPPER" >> "${SDCARD}/boot/armbianEnv.txt"
+			echo "rootdev=${rootdevice/"$CRYPTROOT_BUILD_MAPPER"/"$CRYPTROOT_MAPPER"} cryptdevice=UUID=${physical_root_part_uuid}:$CRYPTROOT_MAPPER" >> "${SDCARD}/boot/armbianEnv.txt"
 		else
 			echo "rootdev=$rootfs" >> "${SDCARD}/boot/armbianEnv.txt"
 		fi
-		echo "rootfstype=$ROOTFS_TYPE" >> $SDCARD/boot/armbianEnv.txt
+		echo "rootfstype=$ROOTFS_TYPE" >> "${SDCARD}/boot/armbianEnv.txt"
 	elif [[ $rootpart != 1 ]] && [[ $SRC_EXTLINUX != yes ]]; then
 		echo "rootfstype=$ROOTFS_TYPE" >> "${SDCARD}/boot/armbianEnv.txt"
 	elif [[ $rootpart != 1 && $SRC_EXTLINUX != yes && -f "${SDCARD}/boot/${bootscript_dst}" ]]; then
 		local bootscript_dst=${BOOTSCRIPT##*:}
-		sed -i 's/mmcblk0p1/mmcblk0p2/' $SDCARD/boot/$bootscript_dst
+		sed -i 's/mmcblk0p1/mmcblk0p2/' "${SDCARD}/boot/${bootscript_dst}"
 		sed -i -e "s/rootfstype=ext4/rootfstype=$ROOTFS_TYPE/" \
-			-e "s/rootfstype \"ext4\"/rootfstype \"$ROOTFS_TYPE\"/" $SDCARD/boot/$bootscript_dst
+			-e "s/rootfstype \"ext4\"/rootfstype \"$ROOTFS_TYPE\"/" "${SDCARD}/boot/${bootscript_dst}"
 	fi
 
 	# if we have boot.ini = remove armbianEnv.txt and add UUID there if enabled
 	if [[ -f $SDCARD/boot/boot.ini ]]; then
 		display_alert "Found boot.ini" "${SDCARD}/boot/boot.ini" "debug"
-		sed -i -e "s/rootfstype \"ext4\"/rootfstype \"$ROOTFS_TYPE\"/" $SDCARD/boot/boot.ini
+		sed -i -e "s/rootfstype \"ext4\"/rootfstype \"$ROOTFS_TYPE\"/" "${SDCARD}/boot/boot.ini"
 		if [[ $CRYPTROOT_ENABLE == yes ]]; then
 			rootpart="UUID=${physical_root_part_uuid}"
-			sed -i 's/^setenv rootdev .*/setenv rootdev "\/dev\/mapper\/'$CRYPTROOT_MAPPER' cryptdevice='$rootpart':'$CRYPTROOT_MAPPER'"/' $SDCARD/boot/boot.ini
+			sed -i 's#^setenv rootdev .*#setenv rootdev "/dev/mapper/'$CRYPTROOT_MAPPER' cryptdevice='$rootpart':'$CRYPTROOT_MAPPER'"#' "${SDCARD}/boot/boot.ini"
 		else
-			sed -i 's/^setenv rootdev .*/setenv rootdev "'$rootfs'"/' $SDCARD/boot/boot.ini
+			sed -i 's/^setenv rootdev .*/setenv rootdev "'$rootfs'"/' "${SDCARD}/boot/boot.ini"
 		fi
 		if [[ $LINUXFAMILY != meson64 ]]; then # @TODO: why only for meson64?
-			[[ -f $SDCARD/boot/armbianEnv.txt ]] && rm $SDCARD/boot/armbianEnv.txt
+			[[ -f "${SDCARD}/boot/armbianEnv.txt" ]] && rm "${SDCARD}/boot/armbianEnv.txt"
 		fi
 	fi
 
 	# if we have a headless device, set console to DEFAULT_CONSOLE
-	if [[ -n $DEFAULT_CONSOLE && -f $SDCARD/boot/armbianEnv.txt ]]; then
-		if grep -lq "^console=" $SDCARD/boot/armbianEnv.txt; then
-			sed -i "s/^console=.*/console=$DEFAULT_CONSOLE/" $SDCARD/boot/armbianEnv.txt
+	if [[ -n $DEFAULT_CONSOLE && -f "${SDCARD}/boot/armbianEnv.txt" ]]; then
+		if grep -lq "^console=" "${SDCARD}/boot/armbianEnv.txt"; then
+			sed -i "s/^console=.*/console=$DEFAULT_CONSOLE/" "${SDCARD}/boot/armbianEnv.txt"
 		else
-			echo "console=$DEFAULT_CONSOLE" >> $SDCARD/boot/armbianEnv.txt
+			echo "console=$DEFAULT_CONSOLE" >> "${SDCARD}/boot/armbianEnv.txt"
 		fi
 	fi
 
 	# recompile .cmd to .scr if boot.cmd exists
 	if [[ -f "${SDCARD}/boot/boot.cmd" ]]; then
-		if [ -z ${BOOTSCRIPT_OUTPUT} ]; then
+		if [[ -z "${BOOTSCRIPT_OUTPUT}" ]]; then
 			BOOTSCRIPT_OUTPUT=boot.scr
 		fi
 		case ${LINUXFAMILY} in
@@ -490,10 +552,30 @@ function prepare_partitions() {
 	fi
 
 	# complement extlinux config if it exists; remove armbianEnv in this case.
-	if [[ -f $SDCARD/boot/extlinux/extlinux.conf ]]; then
-		echo "  append root=$rootfs $SRC_CMDLINE $MAIN_CMDLINE" >> $SDCARD/boot/extlinux/extlinux.conf
+	if [[ -f "${SDCARD}/boot/extlinux/extlinux.conf" ]]; then
+		local extlinux_cmdline="${SRC_CMDLINE} ${MAIN_CMDLINE}"
+		# Same rule as GRUB and bcm2711: with Plymouth, the splash on all images (the logo on
+		# desktops, the progress line on CLI images); BOOT_LOGO=no keeps the messages.
+		# The splash stays off the serial console. No 'quiet': the serial console keeps the
+		# kernel messages, and the splash covers them on the screen.
+		local -a cmdline_words kept_words=()
+		local word
+		read -r -a cmdline_words <<< "${extlinux_cmdline}"
+		if [[ "${PLYMOUTH}" == "yes" && "${BOOT_LOGO}" != "no" ]]; then
+			[[ " ${extlinux_cmdline} " == *" splash "* ]] || extlinux_cmdline+=" splash"
+			[[ " ${extlinux_cmdline} " == *" plymouth.ignore-serial-consoles "* ]] || extlinux_cmdline+=" plymouth.ignore-serial-consoles"
+		else
+			for word in "${cmdline_words[@]}"; do
+				[[ "${word}" == "splash" || "${word}" == splash=* || "${word}" == plymouth.* ]] || kept_words+=("${word}")
+			done
+			# Debian's initramfs starts Plymouth also without 'splash': it then shows its
+			# text fallback over the boot messages, on the screen and the serial console.
+			[[ "${PLYMOUTH}" == "yes" ]] && kept_words+=("plymouth.enable=0")
+			extlinux_cmdline="${kept_words[*]}"
+		fi
+		echo "  append root=$rootfs $extlinux_cmdline" >> "${SDCARD}/boot/extlinux/extlinux.conf"
 		display_alert "extlinux.conf exists" "removing armbianEnv.txt" "info"
-		[[ -f $SDCARD/boot/armbianEnv.txt ]] && run_host_command_logged rm -v $SDCARD/boot/armbianEnv.txt
+		[[ -f "${SDCARD}/boot/armbianEnv.txt" ]] && run_host_command_logged rm -v "${SDCARD}/boot/armbianEnv.txt"
 	fi
 
 	if [[ $SRC_EXTLINUX != yes && -f $SDCARD/boot/armbianEnv.txt ]]; then

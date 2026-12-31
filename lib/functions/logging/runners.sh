@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-2.0
 #
-# Copyright (c) 2013-2023 Igor Pecovnik, igor@armbian.com
+# Copyright (c) 2013-2026 Igor Pecovnik, igor@armbian.com
 #
 # This file is a part of the Armbian Build Framework
 # https://github.com/armbian/build/
@@ -70,12 +70,45 @@ function chroot_sdcard_apt_get() {
 
 	apt_params+=(-o "Dpkg::Use-Pty=0") # Please be quiet
 
+	# Prevent dpkg from prompting about modified conffiles in non-interactive chroot builds.
+	# Without this, packages like ubuntu-pro-client that ship modified conffiles (e.g.
+	# /etc/apt/apt.conf.d/20apt-esm-hook.conf) will prompt on stdin, get EOF, and fail.
+	# --force-confdef: use dpkg's default action (no prompt)
+	# --force-confold: if the default is ambiguous, keep the existing conffile
+	apt_params+=(-o "Dpkg::Options::=--force-confdef")
+	apt_params+=(-o "Dpkg::Options::=--force-confold")
+
 	# --list-cleanup
 	#     This option is on by default; use --no-list-cleanup to turn it off. When it is on, apt-get will
 	#     automatically manage the contents of /var/lib/apt/lists to ensure that obsolete files are erased. The only
 	#     reason to turn it off is if you frequently change your sources list. Configuration Item:
 	#     APT::Get::List-Cleanup.
 	apt_params+=(-o "APT::Get::List-Cleanup=0") # Armbian frequently changes ours sources list; it's dynamic via aggregation
+
+	# Harden apt against transient mirror / proxy / DNS failures:
+	#   Acquire::Retries=3          - retry a failed download a few times instead of
+	#                                 dying on the first blip (apt does not retry at all
+	#                                 otherwise; a flaky mirror/acng/DNS then fails hard).
+	#   APT::Update::Error-Mode=any - make `apt-get update` a HARD failure when ANY index
+	#                                 fails, so the build aborts *at update* with the real
+	#                                 cause (e.g. "Temporary failure resolving ...") rather
+	#                                 than continuing with empty package lists and dying
+	#                                 later at install with a misleading
+	#                                 "E: Unable to locate package ...". Ignored by the
+	#                                 non-update apt-get subcommands.
+	apt_params+=(-o "Acquire::Retries=3")
+	apt_params+=(-o "APT::Update::Error-Mode=any")
+
+	# DPkg::Lock::Timeout: wait for the apt-archives lock instead of failing
+	# instantly. The apt cache dir (cache/aptcache/<release>-<arch>) is shared by
+	# concurrent builds of the same release+arch; when another build (in a
+	# different runner/PID namespace) holds the lock, apt otherwise dies at once
+	# with
+	#   E: Could not get lock /var/cache/apt/archives/lock. It is held by process 0
+	#   E: Unable to lock directory /var/cache/apt/archives/
+	# ("process 0" = the real holder is in another namespace). Waiting lets apt
+	# acquire the lock once that build finishes, instead of aborting this one.
+	apt_params+=(-o "DPkg::Lock::Timeout=300")
 
 	if [[ "${DONT_MAINTAIN_APT_CACHE:-no}" == "yes" ]]; then
 		# Configure Clean-Installed to off
@@ -90,15 +123,8 @@ function chroot_sdcard_apt_get() {
 		prelude_clean_env=("env" "-i")
 	fi
 
-	local_apt_deb_cache_prepare "before '${apt_get_command} $*'" # sets LOCAL_APT_CACHE_INFO
-	if [[ "${LOCAL_APT_CACHE_INFO[USE]}" == "yes" ]]; then
-		# prepare and mount apt cache dir at /var/cache/apt/archives in the SDCARD.
-		skip_error_info="yes" run_host_command_logged mkdir -pv "${LOCAL_APT_CACHE_INFO[SDCARD_DEBS_DIR]}" "${LOCAL_APT_CACHE_INFO[SDCARD_LISTS_DIR]}"
-		display_alert "Mounting local apt deb cache dir" "${LOCAL_APT_CACHE_INFO[SDCARD_DEBS_DIR]}" "debug"
-		skip_error_info="yes" run_host_command_logged mount --bind "${LOCAL_APT_CACHE_INFO[HOST_DEBS_DIR]}" "${LOCAL_APT_CACHE_INFO[SDCARD_DEBS_DIR]}"
-		display_alert "Mounting local apt list cache dir" "${LOCAL_APT_CACHE_INFO[SDCARD_LISTS_DIR]}" "debug"
-		skip_error_info="yes" run_host_command_logged mount --bind "${LOCAL_APT_CACHE_INFO[HOST_LISTS_DIR]}" "${LOCAL_APT_CACHE_INFO[SDCARD_LISTS_DIR]}"
-	fi
+	declare apt_cache_mounted
+	apt_cache_mount apt_cache_mounted "before '${apt_get_command} $*'"
 
 	declare -a extra_envs=("DEBIAN_FRONTEND=noninteractive")
 	# shellcheck disable=SC2154 # extra_apt_envs is defined in the caller
@@ -118,26 +144,57 @@ function chroot_sdcard_apt_get() {
 		chroot_sdcard "${prelude_clean_env[@]}" "${extra_envs[@]}" "${apt_get_command}" "$@" && chroot_apt_result=0
 	fi
 
-	local_apt_deb_cache_prepare "after '${apt_get_command} $*'" # sets LOCAL_APT_CACHE_INFO
-	if [[ "${LOCAL_APT_CACHE_INFO[USE]}" == "yes" ]]; then
-		display_alert "Unmounting apt deb cache dir" "${LOCAL_APT_CACHE_INFO[SDCARD_DEBS_DIR]}" "debug"
-		run_host_command_logged umount "${LOCAL_APT_CACHE_INFO[SDCARD_DEBS_DIR]}"
-		display_alert "Unmounting apt list cache dir" "${LOCAL_APT_CACHE_INFO[SDCARD_LISTS_DIR]}" "debug"
-		run_host_command_logged umount "${LOCAL_APT_CACHE_INFO[SDCARD_LISTS_DIR]}"
-	fi
+	apt_cache_umount "${apt_cache_mounted}" "after '${apt_get_command} $*'"
 
 	return $chroot_apt_result
 }
 
+# Mount the host apt caches (debs and package lists) into the SDCARD.
+# Does nothing when they are already mounted, for example around extension hooks.
+# Call: apt_cache_mount <var> <description>. Sets <var> to "yes" only when this call mounted them.
+function apt_cache_mount() {
+	declare -n __apt_cache_mounted_ref="${1}"
+	__apt_cache_mounted_ref="no"
+	local_apt_deb_cache_prepare "${2}" # sets LOCAL_APT_CACHE_INFO
+	[[ "${LOCAL_APT_CACHE_INFO[USE]}" == "yes" ]] || return 0
+	skip_error_info="yes" run_host_command_logged mkdir -pv "${LOCAL_APT_CACHE_INFO[SDCARD_DEBS_DIR]}" "${LOCAL_APT_CACHE_INFO[SDCARD_LISTS_DIR]}"
+	if mountpoint -q "${LOCAL_APT_CACHE_INFO[SDCARD_LISTS_DIR]}"; then
+		display_alert "Local apt cache already mounted" "${2}" "debug"
+		return 0
+	fi
+	display_alert "Mounting local apt deb cache dir" "${LOCAL_APT_CACHE_INFO[SDCARD_DEBS_DIR]}" "debug"
+	skip_error_info="yes" run_host_command_logged mount --bind "${LOCAL_APT_CACHE_INFO[HOST_DEBS_DIR]}" "${LOCAL_APT_CACHE_INFO[SDCARD_DEBS_DIR]}"
+	display_alert "Mounting local apt list cache dir" "${LOCAL_APT_CACHE_INFO[SDCARD_LISTS_DIR]}" "debug"
+	skip_error_info="yes" run_host_command_logged mount --bind "${LOCAL_APT_CACHE_INFO[HOST_LISTS_DIR]}" "${LOCAL_APT_CACHE_INFO[SDCARD_LISTS_DIR]}"
+	__apt_cache_mounted_ref="yes"
+}
+
+# Call: apt_cache_umount <value set by apt_cache_mount> <description>. Unmounts only what that call mounted.
+function apt_cache_umount() {
+	[[ "${1}" == "yes" ]] || return 0
+	local_apt_deb_cache_prepare "${2}" # sets LOCAL_APT_CACHE_INFO
+	display_alert "Unmounting apt deb cache dir" "${LOCAL_APT_CACHE_INFO[SDCARD_DEBS_DIR]}" "debug"
+	run_host_command_logged umount "${LOCAL_APT_CACHE_INFO[SDCARD_DEBS_DIR]}"
+	display_alert "Unmounting apt list cache dir" "${LOCAL_APT_CACHE_INFO[SDCARD_LISTS_DIR]}" "debug"
+	run_host_command_logged umount "${LOCAL_APT_CACHE_INFO[SDCARD_LISTS_DIR]}"
+}
+
 # please, please, unify around this function.
 function chroot_sdcard() {
-	raw_command="$*" raw_extra="chroot_sdcard" TMPDIR="" \
+	# LC_ALL/LANG/LANGUAGE: clear the host's locale before entering the
+	# chroot — the target rootfs usually hasn't generated the host's locale
+	# yet, producing noisy "bash: warning: setlocale: LC_ALL: cannot change
+	# locale" on every chroot_sdcard call. Individual commands that need a
+	# specific locale (dpkg-divert, locale-gen) set LC_ALL=C explicitly.
+	# SUDO_USER: clear so chroot commands don't try to look up the host
+	# builder's username (which doesn't exist inside the rootfs).
+	raw_command="$*" raw_extra="chroot_sdcard" TMPDIR="" LC_ALL="C" LANG="C" LANGUAGE="" SUDO_USER="" \
 		run_host_command_logged_raw chroot "${SDCARD}" /usr/bin/env bash -e -o pipefail -c "$*"
 }
 
 # please, please, unify around this function.
 function chroot_mount() {
-	raw_command="$*" raw_extra="chroot_mount" TMPDIR="" \
+	raw_command="$*" raw_extra="chroot_mount" TMPDIR="" LC_ALL="C" LANG="C" LANGUAGE="" SUDO_USER="" \
 		run_host_command_logged_raw chroot "${MOUNT}" /usr/bin/env bash -e -o pipefail -c "$*"
 }
 
@@ -149,13 +206,13 @@ function chroot_sdcard_with_stdout() {
 function chroot_custom_long_running() { # any pipe causes the left-hand side to subshell and caos ensues. it's just like chroot_custom()
 	local target=$1
 	shift
-	raw_command="$*" raw_extra="chroot_custom_long_running" TMPDIR="" run_host_command_logged_raw chroot "${target}" /usr/bin/env bash -e -o pipefail -c "$*"
+	raw_command="$*" raw_extra="chroot_custom_long_running" TMPDIR="" LC_ALL="C" LANG="C" LANGUAGE="" SUDO_USER="" run_host_command_logged_raw chroot "${target}" /usr/bin/env bash -e -o pipefail -c "$*"
 }
 
 function chroot_custom() {
 	local target=$1
 	shift
-	raw_command="$*" raw_extra="chroot_custom" TMPDIR="" run_host_command_logged_raw chroot "${target}" /usr/bin/env bash -e -o pipefail -c "$*"
+	raw_command="$*" raw_extra="chroot_custom" TMPDIR="" LC_ALL="C" LANG="C" LANGUAGE="" SUDO_USER="" run_host_command_logged_raw chroot "${target}" /usr/bin/env bash -e -o pipefail -c "$*"
 }
 
 # For installing packages host-side. Not chroot!
@@ -173,26 +230,50 @@ function host_apt_get() {
 # For host-side invocations of binaries we _know_ are x86-only.
 # Determine if we're building on non-amd64, and if so, which qemu binary to use.
 function run_host_x86_binary_logged() {
-	local -a qemu_invocation target_bin_arch
+	local -a qemu_invocation
+	local target_bin_arch target_bin_desc qemu_arch qemu_bin qemu_ld_prefix invoked_bin
 	target_bin_arch="unknown - file util missing"
+	invoked_bin="$1"
 	if [[ -f /usr/bin/file ]]; then
-		target_bin_arch="$(file -b "$1" | cut -d "," -f 1,2 | xargs echo -n)" # obtain the ELF name from the binary using 'file'
+		target_bin_desc="$(file -b "${invoked_bin}")"
+		target_bin_arch="$(echo $target_bin_desc | cut -d ',' -f 1,2 | tr -d '\n')" # obtain the ELF name from the binary using 'file'
+	else
+		exit_with_error "file util missing"
 	fi
 	qemu_invocation=("$@")                   # Default to calling directly, without qemu.
 	if [[ "$(uname -m)" != "x86_64" ]]; then # If we're NOT on x86...
-		if [[ -f /usr/bin/qemu-x86_64-static ]]; then
-			display_alert "Using qemu-x86_64-static for running on $(uname -m)" "$1 (${target_bin_arch})" "debug"
-			qemu_invocation=("/usr/bin/qemu-x86_64-static" "-L" "/usr/x86_64-linux-gnu" "$@")
-		elif [[ -f /usr/bin/qemu-x86_64 ]]; then
-			display_alert "Using qemu-x86_64 (non-static) for running on $(uname -m)" "$1 (${target_bin_arch})" "debug"
-			qemu_invocation=("/usr/bin/qemu-x86_64" "-L" "/usr/x86_64-linux-gnu" "$@")
+		case "${target_bin_arch}" in
+			*"x86-64"*) qemu_arch='x86_64' ;;
+			*"80386"*) qemu_arch='i386' ;;
+			*"i386"*) qemu_arch='i386' ;;
+			*)
+				exit_with_error "Unexpected binary architecture (${target_bin_arch}) for '${invoked_bin}'"
+				;;
+		esac
+		#FIXME: check if qemu_ld_prefix exists? Note that some vendor binaries may be statically linked
+		qemu_ld_prefix="/usr/${qemu_arch}-linux-gnu"
+
+		if [[ -f /usr/bin/qemu-${qemu_arch}-static ]]; then
+			qemu_bin="/usr/bin/qemu-${qemu_arch}-static"
+		elif [[ -f /usr/bin/qemu-${qemu_arch} ]]; then
+			qemu_bin="/usr/bin/qemu-${qemu_arch}"
 		else
 			exit_with_error "Can't find appropriate qemu binary for running '$1' on $(uname -m), missing packages?"
+		fi
+		display_alert "Using $qemu_bin for running on $(uname -m)" "$1 (${target_bin_arch})" "debug"
+		if [[ "${target_bin_desc}" == *"statically linked"* ]]; then
+			qemu_invocation=("$qemu_bin" "$@")
+		elif [[ -d "${qemu_ld_prefix}" ]]; then
+			qemu_invocation=("$qemu_bin" "-L" "${qemu_ld_prefix}" "$@")
+		else
+			exit_with_error "Missing cross-libs at ${qemu_ld_prefix}"
 		fi
 	else
 		display_alert "Not using qemu for running x86 binary on $(uname -m)" "$1 (${target_bin_arch})" "debug"
 	fi
-	run_host_command_logged "${qemu_invocation[@]}" # Exit with this result code
+	local -a actual_invocation=('env' '-u' 'QEMU_CPU' "${qemu_invocation[@]}")
+	# `env -u QEMU_CPU` will unset any possible specified CPUs to emulate, as in config/sources/arm64.conf
+	run_host_command_logged "${actual_invocation[*]@Q}" # Exit with this result code
 }
 
 # Run simple and exit with it's code. Exactly the same as run_host_command_logged(). Used to have pv pipe, but that causes chaos.

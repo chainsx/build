@@ -94,7 +94,6 @@ fi
 
 if test "${docker_optimizations}" = "on"; then setenv bootargs "${bootargs} cgroup_enable=memory"; fi
 
-load ${devtype} ${devnum} ${ramdisk_addr_r} ${prefix}uInitrd
 load ${devtype} ${devnum} ${kernel_addr_r} ${prefix}zImage
 
 if test -e ${devtype} ${devnum} "${prefix}.next"; then
@@ -102,9 +101,18 @@ if test -e ${devtype} ${devnum} "${prefix}.next"; then
 	load ${devtype} ${devnum} ${fdt_addr_r} ${fdtdir}/${fdtfile}
 	fdt addr ${fdt_addr_r}
 	fdt resize 65536
+	# overlay_prefix holds one or more prefixes. The first match wins. Full overlay names also work.
 	for overlay_file in ${overlays}; do
-		if load ${devtype} ${devnum} ${load_addr} ${fdtdir}/overlay/${overlay_prefix}-${overlay_file}.dtbo; then
-			echo "Applying kernel provided DT overlay ${overlay_prefix}-${overlay_file}.dtbo"
+		setenv overlay_found "false"
+		for overlay_prefix_item in ${overlay_prefix}; do
+			if test "${overlay_found}" = "false" && test -e ${devtype} ${devnum} ${fdtdir}/overlay/${overlay_prefix_item}-${overlay_file}.dtbo && load ${devtype} ${devnum} ${load_addr} ${fdtdir}/overlay/${overlay_prefix_item}-${overlay_file}.dtbo; then
+				setenv overlay_found "true"
+				echo "Applying kernel provided DT overlay ${overlay_prefix_item}-${overlay_file}.dtbo"
+				fdt apply ${load_addr} || setenv overlay_error "true"
+			fi
+		done
+		if test "${overlay_found}" = "false" && test -e ${devtype} ${devnum} ${fdtdir}/overlay/${overlay_file}.dtbo && load ${devtype} ${devnum} ${load_addr} ${fdtdir}/overlay/${overlay_file}.dtbo; then
+			echo "Applying kernel provided DT overlay ${overlay_file}.dtbo"
 			fdt apply ${load_addr} || setenv overlay_error "true"
 		fi
 	done
@@ -118,21 +126,26 @@ if test -e ${devtype} ${devnum} "${prefix}.next"; then
 		echo "Error applying DT overlays, restoring original DT"
 		load ${devtype} ${devnum} ${fdt_addr_r} ${fdtdir}/${fdtfile}
 	else
-		if test -e ${devtype} ${devnum} ${fdtdir}/overlay/${overlay_prefix}-fixup.scr; then
-			load ${devtype} ${devnum} ${load_addr} ${fdtdir}/overlay/${overlay_prefix}-fixup.scr
-			echo "Applying kernel provided DT fixup script (${overlay_prefix}-fixup.scr)"
-			source ${load_addr}
-		fi
+		for overlay_prefix_item in ${overlay_prefix}; do
+			if test -e ${devtype} ${devnum} ${fdtdir}/overlay/${overlay_prefix_item}-fixup.scr && load ${devtype} ${devnum} ${load_addr} ${fdtdir}/overlay/${overlay_prefix_item}-fixup.scr; then
+				echo "Applying kernel provided DT fixup script (${overlay_prefix_item}-fixup.scr)"
+				source ${load_addr}
+			fi
+		done
 		if test -e ${devtype} ${devnum} ${prefix}fixup.scr; then
 			load ${devtype} ${devnum} ${load_addr} ${prefix}fixup.scr
 			echo "Applying user provided fixup script (fixup.scr)"
 			source ${load_addr}
 		fi
 	fi
+	# Load the initrd last: a large one (above 28 MiB) reaches load_addr. Each file
+	# loaded there later (overlay, fixup script) would overwrite the end of the initrd.
+	load ${devtype} ${devnum} ${ramdisk_addr_r} ${prefix}uInitrd
 	bootz ${kernel_addr_r} ${ramdisk_addr_r} ${fdt_addr_r}
 else
 	echo "Found legacy kernel configuration"
 	load ${devtype} ${devnum} ${fdt_addr_r} ${prefix}script.bin
+	load ${devtype} ${devnum} ${ramdisk_addr_r} ${prefix}uInitrd
 	bootz ${kernel_addr_r} ${ramdisk_addr_r}
 fi
 

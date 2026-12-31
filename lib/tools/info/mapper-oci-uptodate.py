@@ -143,10 +143,14 @@ uptodate_artifacts = []
 import concurrent.futures
 
 oci_target_map = {}
+failed_targets = []
 for target in targets:
 	if not target["config_ok"]:
-		log.warning(f"Failed config up-to-date check target, ignoring: '{target}'")
-		# @TODO this probably should be a showstopper
+		if target.get("target_not_supported", False):
+			log.warning(f"Artifact target not supported, ignoring: '{target['in']}'")
+			continue
+		# A failed artifact config is dropped from the plan; images that need it would fail much later, as "not in cache".
+		failed_targets.append(target)
 		continue
 
 	oci_target = target["out"]["artifact_full_oci_target"]
@@ -155,6 +159,16 @@ for target in targets:
 		continue
 
 	oci_target_map[oci_target] = target
+
+
+if failed_targets:
+	for target in failed_targets:
+		artifact_name = target["in"].get("artifact_name", "?")
+		log.error(f"Artifact '{artifact_name}' failed config: {target['in'].get('vars', target['in'])}")
+		for line in target.get("logs", [])[-5:]:
+			log.error(f"  {artifact_name}: {line}")
+	log.error(f"{len(failed_targets)} artifact(s) failed config; stopping, the plan would be incomplete.")
+	sys.exit(1)
 
 
 def process_target(oci_target, orig_target):
@@ -172,7 +186,8 @@ with concurrent.futures.ThreadPoolExecutor() as executor:
 # Go, Copilot!
 log.info(
 	f"OCI cache stats 1:  lookups={stats['lookups']} skipped={stats['skipped']} hits={stats['hits']}  misses={stats['misses']}  hits_positive={stats['hits_positive']}  hits_negative={stats['hits_negative']}  late_misses={stats['late_misses']}  miss_positive={stats['miss_positive']}  miss_negative={stats['miss_negative']}")
-log.info(
-	f"OCI cache stats 2:  hit_pct={stats['hits'] / stats['lookups'] * 100:.2f}%  miss_pct={stats['misses'] / stats['lookups'] * 100:.2f}%  late_miss_pct={stats['late_misses'] / stats['lookups'] * 100:.2f}%")
+if stats['lookups'] > 0:  # zero when every target was filtered out or failed
+	log.info(
+		f"OCI cache stats 2:  hit_pct={stats['hits'] / stats['lookups'] * 100:.2f}%  miss_pct={stats['misses'] / stats['lookups'] * 100:.2f}%  late_miss_pct={stats['late_misses'] / stats['lookups'] * 100:.2f}%")
 
 print(json.dumps(oci_infos, indent=4, sort_keys=True))

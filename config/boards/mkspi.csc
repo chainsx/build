@@ -6,14 +6,19 @@
 #
 # These boards and related configuration is very close to Renegade board ("roc-cc-rk3328_defconfig" and "rk3328-roc-cc" DT)
 BOARD_NAME="mkspi"
+BOARD_VENDOR="makerbase"
 BOARDFAMILY="rockchip64"
 BOARD_MAINTAINER="redrathnure"
+INTRODUCED="2022"
 BOOTCONFIG="mkspi-rk3328_defconfig"
+BOOTBRANCH_BOARD="tag:v2026.10"
+BOOTPATCHDIR="v2026.10"
+BOOT_SCENARIO="binman-atf-mainline"
 KERNEL_TARGET="current,edge"
 KERNEL_TEST_TARGET="current"
 #No need to build Desktop images, minimal set will be installed together with KlipperScreen
-HAS_VIDEO_OUTPUT="no"
-BOOT_LOGO="desktop"
+DESKTOP_SUPPORT="no"
 MODULES="ads7846 spidev"
 BOOTFS_TYPE="fat"
+BOOTSIZE="256"
 PACKAGE_LIST_BOARD="build-essential usb-modeswitch"

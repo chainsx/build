@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-2.0
 #
-# Copyright (c) 2013-2023 Igor Pecovnik, igor@armbian.com
+# Copyright (c) 2013-2026 Igor Pecovnik, igor@armbian.com
 #
 # This file is a part of the Armbian Build Framework
 # https://github.com/armbian/build/
@@ -28,13 +28,13 @@
 # - building the .debs.
 
 is_enabled() {
-	grep -q "^$1=y" include/config/auto.conf
+	grep -q "^$1=y" "${kernel_work_dir}/include/config/auto.conf"
 }
 
 if_enabled_echo() {
 	if is_enabled "$1"; then
 		echo -n "$2"
-	elif [ $# -ge 3 ]; then
+	elif [[ $# -ge 3 ]]; then
 		echo -n "$3"
 	fi
 }
@@ -130,6 +130,15 @@ function create_kernel_deb() {
 	# display_alert "Running callback" "callback: ${callback_function}" "debug"
 	"${callback_function}" "${@}"
 
+	call_extension_method "post_kernel_deb_callback" <<- 'POST_KERNEL_DEB_CALLBACK'
+		*amend a kernel package after its callback filled it*
+		Called once for each kernel package, before `dpkg-deb` builds it.
+		- `${artifact_deb_id}`: the package id, e.g. `linux-image`, `linux-dtb`, `linux-headers`
+		- `${package_name}`: its Debian package name
+		- `${package_directory}`: the package tree; `${package_DEBIAN_dir}/control` is its control file
+		Implementations are part of the kernel artifact version.
+	POST_KERNEL_DEB_CALLBACK
+
 	run_host_command_logged chown -R root:root "${package_directory}" # Fix ownership and permissions
 	run_host_command_logged chmod -R go-w "${package_directory}"      # Fix ownership and permissions
 	run_host_command_logged chmod -R a+rX "${package_directory}"      # in case we are in a restrictive umask environment like 0077
@@ -204,10 +213,44 @@ function kernel_package_callback_linux_image() {
 	declare kernel_pre_package_path="${tmp_kernel_install_dirs[INSTALL_PATH]}"
 	kernel_image_installed_file_name=$(basename $(ls ${kernel_pre_package_path}/vmlinu*-${kernel_version_family}))
 	kernel_image_name=${kernel_image_installed_file_name%%-*}
+
+	# installkernel(8) (/sbin/installkernel) and arch/arm64/boot/install.sh name an *uncompressed* arm64
+	# 'Image' as vmlinux-<ver> -- only Image.gz / vmlinuz.efi become vmlinuz-<ver>. That file is a perfectly
+	# bootable Image, but every Armbian consumer and boot script (image-output-abl/-iso, extlinux/boot.cmd,
+	# the vfat-cleanup hook below) expects vmlinuz-<ver>. Normalize the name back to vmlinuz -- unless this
+	# arch genuinely boots a raw vmlinux (KERNEL_IMAGE_TYPE=vmlinux, e.g. loong64), where the name is correct.
+	if [[ "${kernel_image_name}" == "vmlinux" && "${KERNEL_IMAGE_TYPE}" != "vmlinux" ]]; then
+		display_alert "Normalizing misnamed kernel image" "${kernel_image_installed_file_name} -> vmlinuz-${kernel_version_family}" "info"
+		run_host_command_logged mv "${kernel_pre_package_path}/${kernel_image_installed_file_name}" "${kernel_pre_package_path}/vmlinuz-${kernel_version_family}"
+		kernel_image_installed_file_name="vmlinuz-${kernel_version_family}"
+		kernel_image_name="vmlinuz"
+	fi
 	display_alert "linux-image deb packaging kernel_image_name" "${kernel_image_name}" "info"
 	declare kernel_image_pre_package_path="${kernel_pre_package_path}/${kernel_image_name}-${kernel_version_family}"
 	declare installed_image_path="boot/${kernel_image_name}-${kernel_version_family}" # using old mkdebian terminology here for compatibility
 
+	if [[ "${KERNEL_DO_STUBBLE}" == "yes" ]]; then
+		# Use built stubble paths, fallback to system if not available
+		local stubble_find_dtbs="${STUBBLE_FIND_DTBS:-/usr/libexec/stubble/finddtbs.py}"
+		local stubble_efi="${STUBBLE_EFI_PATH:-/usr/lib/stubble/stubble.efi}"
+		local stubble_hwids="${STUBBLE_HWIDS_DIR:-/usr/share/stubble/hwids}"
+		local stubble_sbat="${STUBBLE_SBAT_PATH:-/usr/share/stubble/sbat}"
+
+		# Run finddtbs and validate output
+		stubble_dtbs_raw=$("${stubble_find_dtbs}" "${tmp_kernel_install_dirs[INSTALL_DTBS_PATH]}" "${stubble_hwids}" "${STUBBLE_MACHDB_PATH:-}")
+		if [[ $? -ne 0 ]]; then
+			exit_with_error "finddtbs.py failed" "${stubble_find_dtbs}"
+		fi
+		stubble_dtbs=$(echo "${stubble_dtbs_raw}" | sed 's|.*|--devicetree-auto=&|' | tr '\n' ' ')
+		# EXTRA_STUBBLE_DEVICETREES: family-supplied DTBs not yet in stubble hwids (see uefi-arm64-dt.conf).
+		for extra_dtb in "${EXTRA_STUBBLE_DEVICETREES[@]}"; do
+			stubble_dtbs+=" --devicetree-auto=${tmp_kernel_install_dirs[INSTALL_DTBS_PATH]}/${extra_dtb}"
+		done
+		declare stubble_machdb_arg=""
+		[[ -s "${STUBBLE_MACHDB_PATH:-}" ]] && stubble_machdb_arg="--section=.machdb:@${STUBBLE_MACHDB_PATH}"
+		run_host_command_logged /usr/bin/ukify build --linux="${kernel_image_pre_package_path}" --stub="${stubble_efi}" --hwids="${stubble_hwids}" --sbat="@${stubble_sbat}" ${stubble_machdb_arg} ${stubble_dtbs} --output="${kernel_pre_package_path}/${kernel_image_name}-${kernel_version_family}.efi"
+		run_host_command_logged mv "${kernel_pre_package_path}/${kernel_image_name}-${kernel_version_family}.efi" "${kernel_pre_package_path}/${kernel_image_name}-${kernel_version_family}"
+	fi
 	display_alert "Showing contents of Kbuild produced /boot" "linux-image" "debug"
 	run_host_command_logged tree -C --du -h "${tmp_kernel_install_dirs[INSTALL_PATH]}"
 
@@ -265,6 +308,7 @@ function kernel_package_callback_linux_image() {
 		Maintainer: ${MAINTAINER} <${MAINTAINERMAIL}>
 		Section: kernel
 		Priority: optional
+		Depends: initramfs-tools | linux-initramfs-tool
 		Provides: linux-image, linux-image-armbian, armbian-$BRANCH, wireguard-modules
 		Description: Armbian Linux $BRANCH kernel image $kernel_version_family
 		 This package contains the Linux kernel, modules and corresponding other files.
@@ -281,18 +325,54 @@ function kernel_package_callback_linux_image() {
 		mkdir -p "${package_directory}${debian_kernel_hook_dir}/${script}.d" # create kernel hook dir, make sure.
 
 		kernel_package_hook_helper "${script}" <(
-			# Common for all of postinst/postrm/preinst/prerm
-			cat <<- KERNEL_HOOK_DELEGATION # Reference: linux-image-6.1.0-7-amd64.postinst from Debian
+			# Common for all of postinst/postrm/preinst/prerm: export the params the
+			# hook scripts expect. Reference: linux-image-6.1.0-7-amd64.postinst from Debian
+			cat <<- KERNEL_HOOK_ENV
 				export DEB_MAINT_PARAMS="\$*" # Pass maintainer script parameters to hook scripts
 				export INITRD=$(if_enabled_echo CONFIG_BLK_DEV_INITRD Yes No) # Tell initramfs builder whether it's wanted
-				# Run the same hooks Debian/Ubuntu would for their kernel packages.
-				test -d ${debian_kernel_hook_dir}/${script}.d && run-parts --arg="${kernel_version_family}" --arg="/${installed_image_path}" ${debian_kernel_hook_dir}/${script}.d
-			KERNEL_HOOK_DELEGATION
+			KERNEL_HOOK_ENV
+
+			# Run the same hooks Debian/Ubuntu would for their kernel packages.
+			if [[ "${script}" == "postinst" ]]; then
+				# For postinst these hooks include the DKMS module builds and
+				# update-initramfs. A failure here (e.g. an out-of-tree DKMS module that
+				# won't build against the freshly installed kernel yet) must NOT abort the
+				# script before the boot-symlink relink below (the postinst runs under
+				# 'set -e') -- otherwise /boot/${image_name} is left dangling / pointing at
+				# a kernel that is being removed, and the board won't boot. So capture the
+				# hook exit status, always do the relink, and re-surface the failure at the
+				# very end (see HOOK_FOR_PROPAGATE_HOOK_RC) so apt/dpkg still reports it and
+				# retries -- it self-heals once linux-headers is configured.
+				# In one apt run, dpkg can configure linux-image before linux-headers.
+				# The unpacked headers tree has no compiled scripts yet, so DKMS fails.
+				# Skip the dkms hook then: the headers postinst builds DKMS.
+				cat <<- KERNEL_HOOK_DELEGATION_POSTINST
+					hook_rc=0
+					skip_hook=""
+					case "\$(dpkg-query -W -f='\${db:Status-Abbrev}' linux-headers-${BRANCH}-${LINUXFAMILY} 2>/dev/null || true)" in
+						?[UF]*) skip_hook="dkms" ;;
+					esac
+					if [ -d ${debian_kernel_hook_dir}/${script}.d ]; then
+						hooks="\$(run-parts --test ${debian_kernel_hook_dir}/${script}.d)" || hook_rc=\$?
+						for hook in \${hooks}; do
+							if [ "\${hook##*/}" = "\${skip_hook}" ]; then
+								echo "Armbian: linux-headers-${BRANCH}-${LINUXFAMILY} not configured yet, its postinst builds DKMS modules. Skipping \${hook}."
+								continue
+							fi
+							"\${hook}" "${kernel_version_family}" "/${installed_image_path}" || hook_rc=\$?
+						done
+					fi
+				KERNEL_HOOK_DELEGATION_POSTINST
+			else
+				cat <<- KERNEL_HOOK_DELEGATION
+					test -d ${debian_kernel_hook_dir}/${script}.d && run-parts --arg="${kernel_version_family}" --arg="/${installed_image_path}" ${debian_kernel_hook_dir}/${script}.d
+				KERNEL_HOOK_DELEGATION
+			fi
 
 			if [[ "${script}" == "preinst" ]]; then
 				cat <<- HOOK_FOR_REMOVE_VFAT_BOOT_FILES
 					if is_boot_dev_vfat; then
-						rm -f /boot/System.map* /boot/config* /boot/vmlinuz* /boot/$image_name /boot/uImage
+						rm -f /boot/System.map* /boot/config* /boot/vmlinuz* /boot/$image_name /boot/$image_name.tmp /boot/uImage
 					fi
 				HOOK_FOR_REMOVE_VFAT_BOOT_FILES
 			fi
@@ -302,8 +382,22 @@ function kernel_package_callback_linux_image() {
 				cat <<- HOOK_FOR_LINK_TO_LAST_INSTALLED_KERNEL # image_name="${NAME_KERNEL}", above
 					touch /boot/.next
 					if is_boot_dev_vfat; then
-						echo "Armbian: FAT32 /boot: move last-installed kernel to '$image_name'..."
-						mv -v /${installed_image_path} /boot/${image_name}
+						# Copy, not move: the postinst is re-run after a failing
+						# postinst.d hook, and a move leaves nothing for the retry.
+						# Temp + sync + rename so an interrupted write can't leave a torn image.
+						# Existing installs keep their old, smaller /boot: if the copy does not
+						# fit, fall back to the move, which is a rename within /boot.
+						if [ -f /${installed_image_path} ]; then
+							echo "Armbian: FAT32 /boot: copy last-installed kernel to '$image_name'..."
+							if ! { cp -v /${installed_image_path} /boot/${image_name}.tmp && sync && mv -f /boot/${image_name}.tmp /boot/${image_name}; }; then
+								rm -f /boot/${image_name}.tmp
+								echo "Armbian: FAT32 /boot: no room to copy, moving kernel to '$image_name' instead..."
+								mv -v /${installed_image_path} /boot/${image_name}
+							fi
+						elif [ ! -f /boot/${image_name} ]; then
+							echo "Armbian: FAT32 /boot: neither /${installed_image_path} nor /boot/${image_name} exists" >&2
+							exit 1
+						fi
 					else
 						echo "Armbian: update last-installed kernel symlink to '$image_name'..."
 						ln -sfv $(basename "${installed_image_path}") /boot/$image_name
@@ -320,6 +414,17 @@ function kernel_package_callback_linux_image() {
 						linux-update-symlinks install "${kernel_version_family}" "${installed_image_path}" || true
 					fi
 				HOOK_FOR_DEBIAN_COMPAT_SYMLINK
+
+				# The boot symlinks now point at this kernel, so the board is bootable.
+				# Re-surface any failure from the kernel postinst.d hooks above, so
+				# apt/dpkg still reports it and retries (e.g. a DKMS build that succeeds
+				# once the matching linux-headers package is configured).
+				cat <<- HOOK_FOR_PROPAGATE_HOOK_RC
+					if [[ "\${hook_rc:-0}" != "0" ]]; then
+						echo "Armbian: kernel postinst.d hooks failed (rc=\${hook_rc}), but boot symlinks were updated so the board stays bootable. Run 'apt-get -f install' (or reinstall the matching linux-headers package) to finish any pending DKMS builds." >&2
+						exit "\${hook_rc}"
+					fi
+				HOOK_FOR_PROPAGATE_HOOK_RC
 			fi
 		)
 	done
@@ -403,7 +508,7 @@ function kernel_package_callback_linux_headers() {
 		cd "${kernel_work_dir}" || exit 2
 		find . -name Makefile\* -o -name Kconfig\* -o -name \*.pl
 
-		find arch/*/include include scripts bsp/include -type f -o -type l
+		find arch/*/include include scripts -type f -o -type l
 
 		find security/*/include -type f
 		[[ -d "arch/${SRC_ARCH}" ]] && {
@@ -412,7 +517,7 @@ function kernel_package_callback_linux_headers() {
 			find $(find "arch/${SRC_ARCH}" -name include -o -name scripts -type d) -type f
 			find arch/${SRC_ARCH}/include -type f
 		}
-		find Module.symvers include bsp/include scripts -type f
+		find Module.symvers include scripts -type f
 		find . -name "bitsperlong.h" -type f
 
 		# tools/include/tools has the byteshift utilities shared between kernel proper and the build scripts/tools.
@@ -473,12 +578,31 @@ function kernel_package_callback_linux_headers() {
 	[[ -f "${kernel_work_dir}/scripts/module.lds" ]] &&
 		run_host_command_logged cp -v "${kernel_work_dir}/scripts/module.lds" "${headers_target_dir}/scripts/module.lds"
 
+	# Preserve build-time kernel config as a sidecar tarball.
+	# postinst runs `make olddefconfig` which re-evaluates toolchain availability on the target host
+	# and may silently disable CONFIG_* options that were active at kernel build time
+	# (e.g. CONFIG_CC_IS_CLANG, CONFIG_LTO_CLANG, CONFIG_DEBUG_INFO_BTF).
+	# This affects both include/generated/autoconf.h (used by the C preprocessor) and
+	# include/config/auto.conf + include/config/ marker files (used by kbuild make rules), as well as
+	# include/generated/rustc_cfg (used by Rust builds).
+	# All of these are build artifacts and must describe the compiled kernel, not the target host.
+	# See: https://github.com/armbian/build/issues/9425
+	if [[ -f "${kernel_work_dir}/include/config/auto.conf" ]]; then
+		run_host_command_logged mkdir -p "${headers_target_dir}/include/generated"
+		local _sidecar_paths=("include/config")
+		[[ -f "${kernel_work_dir}/include/generated/autoconf.h" ]] && _sidecar_paths+=("include/generated/autoconf.h")
+		[[ -f "${kernel_work_dir}/include/generated/rustc_cfg" ]] && _sidecar_paths+=("include/generated/rustc_cfg")
+		run_host_command_logged tar -C "${kernel_work_dir}" -czf \
+			"${headers_target_dir}/include/generated/.armbian-build.tar.gz" \
+			"${_sidecar_paths[@]}"
+	fi
+
 	if [[ "${DEBUG}" == "yes" ]]; then
 		# Check that no binaries are included by now. Expensive... @TODO: remove after me make sure.
 		display_alert "Checking for binaries in kernel headers" "${headers_target_dir}" "debug"
 		(
 			cd "${headers_target_dir}" || exit 33
-			find . -type f | grep -v -e "include/config/" -e "\.h$" -e ".c$" -e "Makefile$" -e "Kconfig$" -e "Kbuild$" -e "\.cocci$" | xargs file | grep -v -e "ASCII" -e "script text" -e "empty" -e "Unicode text" -e "symbolic link" -e "CSV text" -e "SAS 7+" || true
+			find . -type f | grep -v -e "include/config/" -e "include/generated/\.armbian-build\.tar\.gz" -e "\.h$" -e ".c$" -e "Makefile$" -e "Kconfig$" -e "Kbuild$" -e "\.cocci$" | xargs file | grep -v -e "ASCII" -e "script text" -e "empty" -e "Unicode text" -e "symbolic link" -e "CSV text" -e "SAS 7+" || true
 		)
 	fi
 
@@ -491,6 +615,12 @@ function kernel_package_callback_linux_headers() {
 
 	# Generate a control file
 	# TODO: libssl-dev is only required if we're signing modules, which is a kernel .config option.
+	# Note: 'pahole | dwarves' alternative — older releases (buster/bullseye/focal) ship pahole inside the
+	# 'dwarves' package; standalone 'pahole' exists from bookworm/jammy onward. When support for these
+	# releases is dropped, simplify to 'pahole'.
+	# DKMS builds modules with LLVM=1 when the kernel was built with Clang.
+	declare compiler_depends="gcc"
+	[[ "${KERNEL_COMPILER}" == "clang" ]] && compiler_depends="gcc, clang, lld, llvm"
 	cat <<- CONTROL_FILE > "${package_DEBIAN_dir}/control"
 		Version: ${artifact_version}
 		Maintainer: ${MAINTAINER} <${MAINTAINERMAIL}>
@@ -498,8 +628,8 @@ function kernel_package_callback_linux_headers() {
 		Package: ${package_name}
 		Architecture: ${ARCH}
 		Priority: optional
-		Provides: linux-headers, linux-headers-armbian, armbian-$BRANCH
-		Depends: make, gcc, libc6-dev, bison, flex, libssl-dev, libelf-dev
+		Provides: linux-headers (= ${kernel_version}), linux-headers-armbian, armbian-$BRANCH
+		Depends: make, ${compiler_depends}, libc6-dev, bison, flex, libssl-dev, libelf-dev, pahole | dwarves, python3
 		Description: Armbian Linux $BRANCH headers ${kernel_version_family}
 		 This package provides kernel header files for ${kernel_version_family}
 		 .
@@ -538,10 +668,14 @@ function kernel_package_callback_linux_headers() {
 			make ARCH="${SRC_ARCH}" -j\$NCPU scripts
 
 			echo "Compiling kernel-headers scripts/mod (${kernel_version_family}) using \$NCPU CPUs - please wait ..."
-			make ARCH="${SRC_ARCH}" -j\$NCPU M=scripts/mod/
+			make ARCH="${SRC_ARCH}" -j\$NCPU M=scripts/mod
+
+			echo "Compiling resolve_btfids tools for assigning stable BTF type IDs to kernel symbols"
+			make ARCH="${SRC_ARCH}" -j\$NCPU tools/bpf/resolve_btfids
 
 			# make ARCH="${SRC_ARCH}" -j\$NCPU modules_prepare # depends on too much other stuff.
 			echo "Done compiling kernel-headers (${kernel_version_family})."
+
 		EOT_POSTINST
 
 		if [[ "${ARCH}" == "amd64" ]]; then # This really only works on x86/amd64; @TODO revisit later
@@ -554,7 +688,41 @@ function kernel_package_callback_linux_headers() {
 
 		cat <<- EOT_POSTINST_FINISH
 			echo "Done compiling kernel-headers tools (${kernel_version_family})."
+
+			# Restore build-time config after all make steps. See: https://github.com/armbian/build/issues/9425
+			if [[ -f include/generated/.armbian-build.tar.gz ]]; then
+				tar -C . -xzf include/generated/.armbian-build.tar.gz
+				rm -f include/generated/.armbian-build.tar.gz
+			fi
+
+			# The build host gcc may know -fmin-function-alignment (gcc 14+) while the target gcc does not.
+			# Drop the probe results then, so out-of-tree modules fall back to -falign-functions and no __cold.
+			if [[ -f include/config/auto.conf ]] && grep -q '^CONFIG_CC_HAS_MIN_FUNCTION_ALIGNMENT=y' include/config/auto.conf; then
+				if ! echo 'int x;' | gcc -fmin-function-alignment=4 -x c -c -o /dev/null - 2> /dev/null; then
+					echo "Target gcc lacks -fmin-function-alignment; disabling CONFIG_CC_HAS_MIN_FUNCTION_ALIGNMENT."
+					sed -i -E '/^CONFIG_CC_HAS_(MIN|SANE)_FUNCTION_ALIGNMENT=/d' include/config/auto.conf
+					sed -i -E '/define CONFIG_CC_HAS_(MIN|SANE)_FUNCTION_ALIGNMENT /d' include/generated/autoconf.h
+				fi
+			fi
 		EOT_POSTINST_FINISH
+
+		# Now that the header tree is compiled, run the same header hooks Debian runs
+		# from its linux-headers postinst. dkms ships /etc/kernel/header_postinst.d/dkms,
+		# which (re)builds DKMS modules for this kernel version. This is the safety net
+		# that makes the linux-image / linux-headers configure ORDER irrelevant: if the
+		# image is configured first (e.g. in a single apt transaction), its DKMS
+		# autoinstall runs with no headers present and fails; building here, when the
+		# headers land, completes the module on the first pass. Without this hook Armbian
+		# only ever built DKMS from the linux-image postinst, so a transaction that
+		# configured the image before its headers left the module unbuilt -- and,
+		# pre-#10766, could abort the image postinst before the boot-symlink relink and
+		# leave the board unbootable. Non-fatal: a broken out-of-tree module must not
+		# stop the headers package from installing.
+		cat <<- EOT_POSTINST_HEADER_HOOKS
+			if [ -d /etc/kernel/header_postinst.d ]; then
+				DEB_MAINT_PARAMS="\$*" run-parts --arg="${kernel_version_family}" /etc/kernel/header_postinst.d || true
+			fi
+		EOT_POSTINST_HEADER_HOOKS
 	)
 }
 

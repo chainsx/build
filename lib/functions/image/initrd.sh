@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-2.0
 #
-# Copyright (c) 2013-2023 Igor Pecovnik, igor@armbian.com
+# Copyright (c) 2013-2026 Igor Pecovnik, igor@armbian.com
 #
 # This file is a part of the Armbian Build Framework
 # https://github.com/armbian/build/
@@ -32,7 +32,7 @@ update_initramfs() {
 		# disabled; if debugging, we want the full output, even if it is huge.
 		# logging_filter="2>&1 | { grep --line-buffered -v -e '.xz' -e 'ORDER ignored' -e 'Adding binary ' -e 'Adding module ' -e 'Adding firmware ' -e 'microcode bundle' -e ', pf_mask' || true ; }"
 	fi
-	if [ "$target_dir" != "" ]; then
+	if [[ "$target_dir" != "" ]]; then
 		initrd_kern_ver="$(basename "$target_dir")"
 		initrd_file="${chroot_target}/boot/initrd.img-${initrd_kern_ver}"
 		update_initramfs_cmd="TMPDIR=/tmp update-initramfs -u${initrd_debug} -k ${initrd_kern_ver}" # @TODO: why? TMPDIR=/tmp
@@ -57,11 +57,19 @@ update_initramfs() {
 	initrd_files_to_hash+=("${chroot_target}/etc/initramfs-tools" "${chroot_target}/usr/share/initramfs-tools/")
 	initrd_files_to_hash+=("${chroot_target}/etc/modprobe.d") # for MODULES_BLACKLIST
 
+	# Plymouth: the initramfs hook copies the selected theme. Debian selects it in /etc/plymouth/plymouthd.conf,
+	# Ubuntu with the default.plymouth alternative (a symlink, added to the manifest below).
+	declare initrd_plymouth_dir
+	for initrd_plymouth_dir in /etc/plymouth /usr/share/plymouth; do
+		[[ -d "${chroot_target}${initrd_plymouth_dir}" ]] && initrd_files_to_hash+=("${chroot_target}${initrd_plymouth_dir}")
+	done
+
 	if [[ $CRYPTROOT_ENABLE == yes ]]; then
 		if [[ $CRYPTROOT_SSH_UNLOCK == yes ]]; then
 			[[ -d "${chroot_target}/etc/dropbear-initramfs/" ]] && initrd_files_to_hash+=("${chroot_target}/etc/dropbear-initramfs/")
 			[[ -d "${chroot_target}/etc/dropbear/initramfs/" ]] && initrd_files_to_hash+=("${chroot_target}/etc/dropbear/initramfs/")
 		fi
+		initrd_files_to_hash+=("${chroot_target}/etc/crypttab") # for updates to rootdev UUID
 	fi
 
 	# Find all the affected files; parallel md5sum sum them; invert hash and path, and remove chroot prefix.
@@ -69,7 +77,12 @@ update_initramfs() {
 		awk '{print $2 " - " $1}' |
 		sed -e "s|^${chroot_target}||g" | LC_ALL=C sort > "${initrd_cache_current_manifest_filepath}"
 
-	initrd_hash="$(cat "${initrd_cache_current_manifest_filepath}" | md5sum | cut -d ' ' -f 1)" # hash of the hashes.
+	# find -type f skips symlinks: the Plymouth theme alternative (Ubuntu) goes in by its target.
+	if [[ -L "${chroot_target}/etc/alternatives/default.plymouth" ]]; then
+		echo "/etc/alternatives/default.plymouth -> $(readlink "${chroot_target}/etc/alternatives/default.plymouth")" >> "${initrd_cache_current_manifest_filepath}"
+	fi
+
+	initrd_hash="$(md5sum "${initrd_cache_current_manifest_filepath}" | cut -d ' ' -f 1)" # hash of the hashes.
 	initrd_cache_key="initrd.img-${initrd_kern_ver}-${initrd_hash}"
 	initrd_cache_file_path="${SRC}/cache/initrd/${initrd_cache_key}"
 	display_alert "initrd cache hash" "${initrd_hash}" "debug"

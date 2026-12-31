@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-2.0
 #
-# Copyright (c) 2013-2023 Igor Pecovnik, igor@armbian.com
+# Copyright (c) 2013-2026 Igor Pecovnik, igor@armbian.com
 #
 # This file is a part of the Armbian Build Framework
 # https://github.com/armbian/build/
@@ -134,6 +134,9 @@ function config_source_board_file() {
 
 	track_general_config_variables "after sourcing board"
 
+	# HAS_VIDEO_OUTPUT is removed. Stop, so that a board does not get desktop images by mistake.
+	[[ -n "${HAS_VIDEO_OUTPUT}" ]] && exit_with_error "HAS_VIDEO_OUTPUT is removed: use DESKTOP_SUPPORT=\"no\" for boards without desktop images, or remove it"
+
 	# this is (100%?) rewritten by family config!
 	# answer: this defaults LINUXFAMILY to BOARDFAMILY. that... shouldn't happen, extensions might change it too.
 	# @TODO: better to check for empty after sourcing family config and running extensions, *warning about it*, and only then default to BOARDFAMILY.
@@ -167,7 +170,7 @@ function config_early_init() {
 	display_alert "Starting single build process" "${BOARD:-"no BOARD set"}" "info"
 
 	# Do not initialize an empty array if it exists.
-	if [ "${KERNEL_DRIVERS_SKIP[*]}" == "" ]; then
+	if [[ "${KERNEL_DRIVERS_SKIP[*]}" == "" ]]; then
 		# Prepare array to be filled in by board/family/extensions
 		declare -g -a KERNEL_DRIVERS_SKIP=()
 	fi
@@ -188,7 +191,9 @@ function config_pre_main() {
 		SELECTED_CONFIGURATION="cli_standard"
 	elif [[ $BUILD_MINIMAL == "yes" ]]; then
 		BUILD_DESKTOP=no
-		PLYMOUTH=no
+		# No Plymouth by default. PLYMOUTH=yes from the command line or the board file adds
+		# it: the theme package pulls in plymouth, which packages.additional has.
+		[[ -z $PLYMOUTH ]] && PLYMOUTH=no
 		SELECTED_CONFIGURATION="cli_minimal"
 	fi
 
@@ -347,6 +352,10 @@ function check_config_userspace_release_and_desktop() {
 			exit_with_target_not_supported_error "RELEASE '${RELEASE}' is not supported; there is no '${release_distro_dir}' directory."
 		fi
 
+		if [[ "$(cat "${release_distro_dir}/support" 2> /dev/null)" == "eos" ]]; then
+			exit_with_target_not_supported_error "RELEASE '${RELEASE}' is end of life (eos); the build framework no longer builds it."
+		fi
+
 		if [[ ! -f "${release_distro_arches_file}" ]]; then
 			exit_with_target_not_supported_error "RELEASE '${RELEASE}' does not have file ${release_distro_arches_file}"
 		fi
@@ -357,30 +366,15 @@ function check_config_userspace_release_and_desktop() {
 			exit_with_target_not_supported_error "RELEASE '${RELEASE}' does not support ARCH '${ARCH}'; see ${release_distro_arches_file}"
 		fi
 
-		# Desktop sanity checks, in the same vein.
+		# Desktop sanity checks.
 		if [[ "${DESKTOP_ENVIRONMENT}" != "" ]]; then
-
-			# If DESKTOP_ENVIRONMENT is set, but BUILD_DESKTOP is not, then we have a problem.
 			if [[ "${BUILD_DESKTOP}" != "yes" ]]; then
 				exit_with_error "DESKTOP_ENVIRONMENT is set, but BUILD_DESKTOP is not ==yes - please fix your parameters."
 			fi
-
-			declare desktop_release_distro_dir="${SRC}/config/desktop/${RELEASE}/environments/${DESKTOP_ENVIRONMENT}"
-			declare desktop_release_distro_arches_file="${release_distro_dir}/architectures"
-
-			if [[ ! -d "${desktop_release_distro_dir}" ]]; then
-				exit_with_target_not_supported_error "RELEASE '${RELEASE}' and Desktop Environment '${DESKTOP_ENVIRONMENT}' combination is not supported; there is no '${desktop_release_distro_dir}' directory."
-			fi
-
-			if [[ ! -f "${desktop_release_distro_arches_file}" ]]; then
-				exit_with_target_not_supported_error "RELEASE '${RELEASE}' and Desktop Environment '${DESKTOP_ENVIRONMENT}' combination is not supported; there is no '${desktop_release_distro_arches_file}' file."
-			fi
-
-			if grep -q "${ARCH}" "${desktop_release_distro_arches_file}"; then
-				display_alert "RELEASE '${RELEASE}' and Desktop Environment '${DESKTOP_ENVIRONMENT}' combination is supported" "RELEASE=${RELEASE} ARCH=${ARCH}; see ${desktop_release_distro_arches_file}" "debug"
-			else
-				exit_with_target_not_supported_error "RELEASE '${RELEASE}' and Desktop Environment '${DESKTOP_ENVIRONMENT}' combination is not supported; see ${desktop_release_distro_arches_file}"
-			fi
+			# Validation of (RELEASE, ARCH, DESKTOP_ENVIRONMENT) support is
+			# deferred to armbian-config's module_desktops install call in
+			# distro-agnostic.sh — it checks the YAML definitions and
+			# fails with a clear message if the combo isn't covered.
 		fi
 	fi
 
@@ -389,9 +383,6 @@ function check_config_userspace_release_and_desktop() {
 
 function fix_userspace_packages_release_and_distro() {
 	display_alert "fix_userspace_packages_release_and_distro" "For distro '${DISTRIBUTION}' release '${RELEASE}'" "debug"
-
-	# Some old hack from the past, not sure if it's still needed. Originally from https://github.com/armbian/build/pull/5881
-	if [[ $RELEASE == trixie || $ARCH == riscv64 ]]; then remove_packages "cpufrequtils"; fi # this will remove from rootfs as well
 
 	# Debian: no need for this package in the rootfs, as it provides add-apt-repository which is not used on our Debian builds
 	if [[ "${DISTRIBUTION}" == "Debian" ]]; then

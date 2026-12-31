@@ -1,0 +1,38 @@
+# Rockchip RK3576 octa core TV box 8GB RAM eMMC GbE USB3 HDMI WiFi BT
+BOARD_NAME="H96 Max M9"
+BOARD_VENDOR="rockchip"
+BOARDFAMILY="rk35xx"
+BOARD_MAINTAINER=""
+INTRODUCED="2026"
+BOOTCONFIG="generic-rk3576_defconfig"
+KERNEL_TARGET="edge"
+KERNEL_TEST_TARGET="edge"
+BOOT_FDT_FILE="rockchip/rk3576-h96-max-m9.dtb"
+BOOT_SCENARIO="binman"
+IMAGE_PARTITION_TABLE="gpt"
+SERIALCON="ttyS0"
+
+# Validated on this board. The family defaults are older.
+DDR_BLOB="rk35/rk3576_ddr_lp4_2112MHz_lp5_2736MHz_v1.12.bin"
+BL31_BLOB="rk35/rk3576_bl31_v1.24.elf"
+
+# AIC8800D80: Wi-Fi on SDIO, Bluetooth on ttyS4
+AIC8800_BT_UART="/dev/ttyS4"
+enable_extension "aic8800-bluetooth"
+
+function post_family_config__h96_max_m9_use_mainline_uboot() {
+	display_alert "$BOARD" "mainline U-Boot v2026.10 (generic-rk3576) for $BOARD / $BRANCH" "info"
+
+	declare -g BOOTDELAY=1
+	declare -g BOOTSOURCE="https://github.com/u-boot/u-boot.git"
+	declare -g BOOTBRANCH="tag:v2026.10"
+	declare -g BOOTPATCHDIR="v2026.10"
+	declare -g BOOTDIR="u-boot-${BOARD}"
+	declare -g UBOOT_TARGET_MAP="BL31=${RKBIN_DIR}/${BL31_BLOB} ROCKCHIP_TPL=${RKBIN_DIR}/${DDR_BLOB};;u-boot-rockchip.bin"
+
+	unset uboot_custom_postprocess write_uboot_platform write_uboot_platform_mtd
+
+	function write_uboot_platform() {
+		dd "if=$1/u-boot-rockchip.bin" "of=$2" bs=32k seek=1 conv=notrunc status=none
+	}
+}

@@ -1,13 +1,12 @@
 # Rockchip RK3588S octa core 4/8/16GB RAM SoC eMMC USB3 USB-C GbE
 BOARD_NAME="Orange Pi 5B"
+BOARD_VENDOR="xunlong"
 BOARDFAMILY="rockchip-rk3588"
 BOARD_MAINTAINER=""
-BOOTCONFIG="orangepi-5b-rk3588s_defconfig" # vendor name, not standard, see hook below, set BOOT_SOC below to compensate
-BOOT_SOC="rk3588"
+INTRODUCED="2023"
+BOOTCONFIG="orangepi-5b-rk3588s_defconfig"
 KERNEL_TARGET="edge,vendor"
-KERNEL_TEST_TARGET="vendor,edge"
-FULL_DESKTOP="yes"
-BOOT_LOGO="desktop"
+KERNEL_TEST_TARGET="vendor"
 BOOT_FDT_FILE="rockchip/rk3588s-orangepi-5b.dtb"
 BOOT_SCENARIO="spl-blobs"
 IMAGE_PARTITION_TABLE="gpt"

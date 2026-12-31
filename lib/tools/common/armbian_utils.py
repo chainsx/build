@@ -14,7 +14,9 @@ import json
 import logging
 import multiprocessing
 import os
+import resource
 import re
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -55,6 +57,13 @@ def get_from_env_or_bomb(env_name):
 	if value == "":
 		raise Exception(f"{env_name} environment var is empty")
 	return value
+
+
+# Child compile.sh invocations get a minimal environment, so USERPATCHES_PATH does not reach them by itself; this is the
+# cmdline param that makes them look at the same userpatches directory we do. Empty if not set: children use the default.
+def get_userpatches_path_params() -> list[str]:
+	userpatches_path = get_from_env("USERPATCHES_PATH")
+	return [f"USERPATCHES_PATH={userpatches_path}"] if userpatches_path else []
 
 
 def yes_or_no_or_bomb(value):
@@ -118,6 +127,27 @@ def to_yaml(gha_workflow):
 	return yaml.safe_dump(gha_workflow, explicit_start=True, default_flow_style=False, sort_keys=False, allow_unicode=True, indent=2, width=1000)
 
 
+# Cut a bash trailing comment off one line: the first '#' that starts a word and
+# is not inside quotes. ARMBIAN_BOARD_CONFIG_REGEX_GENERIC closes its value on
+# either quote character, greedily, so a comment carrying an apostrophe or a
+# quote swallows the rest of the line -- BOARD_NAME="Khadas VIM1S" # don't ...
+# parsed as 'Khadas VIM1S" # don', which then rode into image-info.json and
+# every consumer of it. Strip the comment before matching and the regex sees a
+# clean assignment. A '#' inside the value survives, and a line whose only '#'
+# is quoted (UBOOT_HASH_EXTRA's nested command substitution) is left untouched.
+def strip_bash_trailing_comment(line: str) -> str:
+	quote = None
+	for i, char in enumerate(line):
+		if quote is not None:
+			if char == quote:
+				quote = None
+		elif char in "'\"":
+			quote = char
+		elif char == "#" and (i == 0 or line[i - 1] in " \t"):
+			return line[:i]
+	return line
+
+
 # I've to read the first line from the board file, that's the hardware description in a pound comment.
 # Also, 'KERNEL_TARGET="legacy,current,edge"' which we need to parse.
 def armbian_parse_board_file_for_static_info(board_file, board_id, core_or_userpatched):
@@ -134,7 +164,8 @@ def armbian_parse_board_file_for_static_info(board_file, board_id, core_or_userp
 
 	# Parse generic bash vars, with a horrendous regex.
 	generic_vars = {}
-	generic_var_matches = re.findall(ARMBIAN_BOARD_CONFIG_REGEX_GENERIC, "\n".join(file_lines), re.MULTILINE)
+	board_file_body = "\n".join(strip_bash_trailing_comment(line) for line in file_lines)
+	generic_var_matches = re.findall(ARMBIAN_BOARD_CONFIG_REGEX_GENERIC, board_file_body, re.MULTILINE)
 	for generic_var_match in generic_var_matches:
 		generic_vars[generic_var_match[0]] = generic_var_match[1]
 
@@ -152,10 +183,8 @@ def armbian_parse_board_file_for_static_info(board_file, board_id, core_or_userp
 		if core_or_userpatched == "core":
 			log.warning(f"BOARD_MAINTAINER not found in '{board_file}', syntax error?, missing quotes? stray space? missing info?")
 
-	board_has_video = True
-	if "HAS_VIDEO_OUTPUT" in generic_vars:
-		if generic_vars["HAS_VIDEO_OUTPUT"] == "no":
-			board_has_video = False
+	# DESKTOP_SUPPORT="no" means no desktop images.
+	board_has_video = generic_vars.get("DESKTOP_SUPPORT") != "no"
 
 	if "BOARDFAMILY" not in generic_vars:
 		log.warning(f"BOARDFAMILY not found in '{board_file}', syntax error?, missing quotes?")
@@ -221,19 +250,31 @@ def find_armbian_src_path():
 	if not os.path.exists(core_distributions_path):
 		raise Exception("Can't find config/distributions")
 
-	core_desktop_path = os.path.realpath(os.path.join(armbian_src_path, "config", "desktop"))
-	log.debug(f"Real path to core desktop '{core_desktop_path}'")
-	# Make sure it exists
-	if not os.path.exists(core_desktop_path):
-		raise Exception("Can't find config/desktop")
+	# Desktop YAMLs live in an external repo (armbian/configng) that is
+	# fetched on demand into cache/sources/armbian-configng. If the cache
+	# is present, expose the YAML directory and parser path; otherwise
+	# the desktop inventory will come back empty (see
+	# get_desktop_inventory_for_distro).
+	configng_cache_dir = os.path.realpath(os.path.join(armbian_src_path, "cache", "sources", "armbian-configng"))
+	configng_yaml_dir = os.path.join(configng_cache_dir, "tools", "modules", "desktops", "yaml")
+	configng_parser = os.path.join(configng_cache_dir, "tools", "modules", "desktops", "scripts", "parse_desktop_yaml.py")
+	if os.path.isdir(configng_yaml_dir) and os.path.isfile(configng_parser):
+		log.debug(f"configng desktop YAMLs available at '{configng_yaml_dir}'")
+	else:
+		log.debug(f"configng desktop cache not fully present at '{configng_cache_dir}' — desktop inventory will be empty")
+		configng_yaml_dir = None
+		configng_parser = None
 
-	userpatches_boards_path = os.path.realpath(os.path.join(armbian_src_path, "userpatches", "config", "boards"))
+	# USERPATCHES_PATH is passed down by the bash side; fall back to the default location if unset or empty (eg: run standalone).
+	userpatches_path = get_from_env("USERPATCHES_PATH") or os.path.join(armbian_src_path, "userpatches")
+	userpatches_boards_path = os.path.realpath(os.path.join(userpatches_path, "config", "boards"))
 	log.debug(f"Real path to userpatches boards '{userpatches_boards_path}'")
 	has_userpatches_path = os.path.exists(userpatches_boards_path)
 
 	return {
 		"armbian_src_path": armbian_src_path, "compile_sh_full_path": compile_sh_full_path, "core_boards_path": core_boards_path,
-		"core_distributions_path": core_distributions_path, "core_desktop_path": core_desktop_path,
+		"core_distributions_path": core_distributions_path,
+		"configng_yaml_dir": configng_yaml_dir, "configng_parser": configng_parser,
 		"userpatches_boards_path": userpatches_boards_path, "has_userpatches_path": has_userpatches_path
 	}
 
@@ -255,32 +296,62 @@ def split_commas_and_clean_into_list(string):
 
 
 def get_desktop_inventory_for_distro(distro, armbian_paths):
-	ret = []
-	desktops_path = armbian_paths["core_desktop_path"]
-	envs_path_for_distro = os.path.join(desktops_path, distro, "environments")
-	if not os.path.exists(envs_path_for_distro):
-		log.warning(f"Can't find desktop environments for distro '{distro}' at '{envs_path_for_distro}'")
-		return ret
-	for env in os.listdir(envs_path_for_distro):
-		one_env_path = os.path.join(envs_path_for_distro, env)
-		if not os.path.isdir(one_env_path):
-			continue
-		log.debug(f"Processing desktop '{env}' for distro '{distro}'")
-		support_file_path = os.path.join(one_env_path, "support")
-		arches_file_path = os.path.join(one_env_path, "architectures")
-		if not os.path.exists(support_file_path):
-			log.warning(f"Can't find desktop support file for distro '{distro}' and environment '{env}' at '{support_file_path}'")
-			continue
-		if not os.path.exists(arches_file_path):
-			log.warning(f"Can't find desktop arches file for distro '{distro}' and environment '{env}' at '{arches_file_path}'")
-			continue
+	"""Return [{id, support, arches}, ...] for every first-tier supported
+	DE that declares a release block for `distro` in configng's YAML
+	matrix.
 
-		env_main_info = {
-			"id": env,
-			"support": read_one_distro_config_file(support_file_path),
-			"arches": split_commas_and_clean_into_list(read_one_distro_config_file(arches_file_path))
-		}
-		ret.append(env_main_info)
+	Only `status: supported` DEs participate in the auto-generated build
+	matrix. `community` DEs are reachable interactively (EXPERT mode
+	dialog) or explicitly (DESKTOP_ENVIRONMENT=...) but are not enumerated
+	here. `unsupported` DEs are vendor-specific and never enumerated."""
+	ret = []
+	yaml_dir = armbian_paths.get("configng_yaml_dir")
+	parser = armbian_paths.get("configng_parser")
+	if yaml_dir is None or parser is None:
+		# configng not fetched yet — inventory is empty. cli-jsoninfo.sh
+		# calls fetch_from_repo before invoking userspace-inventory.py
+		# so this only trips on ad-hoc Python runs.
+		return ret
+
+	# Any arch works for --list-json; each JSON entry carries its own
+	# per-release `architectures` list regardless of the arg we pass.
+	try:
+		proc = subprocess.run(
+			[sys.executable, parser, yaml_dir, "--list-json", distro, "amd64", "--filter", "all"],
+			capture_output=True, text=True, check=False, timeout=30,
+		)
+	except subprocess.TimeoutExpired:
+		log.warning(f"parse_desktop_yaml.py timed out for distro '{distro}'")
+		return ret
+
+	if proc.returncode != 0:
+		log.warning(f"parse_desktop_yaml.py failed for distro '{distro}': {proc.stderr.strip()}")
+		return ret
+
+	try:
+		entries = json.loads(proc.stdout) if proc.stdout.strip() else []
+	except json.JSONDecodeError as e:
+		log.warning(f"parse_desktop_yaml.py returned non-JSON for distro '{distro}': {e}")
+		return ret
+
+	for entry in entries:
+		status = entry.get("status", "unsupported")
+		# Only first-tier supported DEs participate in the auto-
+		# generated build matrix. `community` DEs are still installable
+		# end-to-end (dialog EXPERT mode, CLI with DESKTOP_ENVIRONMENT=…)
+		# but shouldn't generate CI targets by default — leave that
+		# choice to the operator.
+		if status != "supported":
+			continue
+		arches = entry.get("architectures") or []
+		if not arches:
+			# DE doesn't declare this release at all; skip silently.
+			continue
+		ret.append({
+			"id": entry.get("name", ""),
+			"support": status,
+			"arches": arches,
+		})
 
 	return ret
 
@@ -310,6 +381,47 @@ def armbian_get_all_userspace_inventory():
 	return all_distros
 
 
+# ARCH is declared per-family in config/sources/families/<BOARDFAMILY>.conf —
+# but many families delegate to a shared include (e.g. meson-g12b.conf sources
+# meson64_common.inc which then sets ARCH=arm64). Rather than hand-write a
+# mini-bash to follow `source` directives, just bash-source the family file
+# in a throwaway subshell and print ARCH. Cache results per family — there
+# are ~60 unique families across ~370 boards.
+_family_arch_cache: dict = {}
+
+
+def armbian_get_arch_for_family(family_name, armbian_src_path):
+	"""Return the ARCH declared by config/sources/families/<family>.conf
+	(after resolving any `source` includes), or None if the file or the
+	ARCH declaration is missing. Result is cached per family."""
+	if not family_name:
+		return None
+	if family_name in _family_arch_cache:
+		return _family_arch_cache[family_name]
+	family_file = os.path.join(armbian_src_path, "config", "sources", "families", f"{family_name}.conf")
+	arch = None
+	if os.path.isfile(family_file):
+		# Set ARCH via the EXIT trap so we still capture it even if the
+		# family conf aborts mid-source via `${FOO:?error}` on a required
+		# var that wouldn't be set in this minimal context (ls1046a, etc).
+		bash_code = (
+			"( trap 'printf \"%s\" \"${ARCH:-}\"; exit 0' EXIT; "
+			"source " + shlex.quote(family_file) + " >/dev/null 2>&1 )"
+		)
+		try:
+			proc = subprocess.run(
+				["bash", "-c", bash_code],
+				capture_output=True, text=True, timeout=5, check=False,
+			)
+			value = (proc.stdout or "").strip()
+			if value and re.match(r"^[a-zA-Z0-9_]+$", value):
+				arch = value
+		except (subprocess.TimeoutExpired, OSError) as e:
+			log.debug(f"Could not resolve ARCH for family '{family_name}': {e}")
+	_family_arch_cache[family_name] = arch
+	return arch
+
+
 def armbian_get_all_boards_inventory():
 	armbian_paths = find_armbian_src_path()
 	core_boards = armbian_get_all_boards_list(armbian_paths["core_boards_path"])
@@ -337,7 +449,34 @@ def armbian_get_all_boards_inventory():
 				info_for_board[uboard_name] = uboard
 			else:
 				log.debug(f"Userpatched Board {uboard_name} is already in core boards")
-				info_for_board[uboard_name] = {**info_for_board[uboard_name], **uboard}
+				core_board = info_for_board[uboard_name]
+				merged = {**core_board, **uboard}
+				# A userpatch without DESKTOP_SUPPORT keeps the core value: the build sources both files.
+				if "DESKTOP_SUPPORT" not in uboard["BOARD_TOP_LEVEL_VARS"]:
+					merged["BOARD_HAS_VIDEO"] = core_board["BOARD_HAS_VIDEO"]
+					merged["BOARD_TOP_LEVEL_VARS"]["BOARD_HAS_VIDEO"] = core_board["BOARD_HAS_VIDEO"]
+				info_for_board[uboard_name] = merged
+
+	# Resolve ARCH per-board. Prefer an explicit board-level ARCH
+	# declaration (picked up by the generic board-file regex into
+	# BOARD_TOP_LEVEL_VARS); fall back to the family conf so boards
+	# that inherit their arch transitively (most of them) don't need
+	# the redundant declaration. Targets compositors use this to drop
+	# matrix invocations where board arch doesn't match the requested
+	# release's arch list (e.g. noble without loong64) instead of
+	# relying on compile.sh to reject the combo downstream.
+	for board, info in info_for_board.items():
+		top_vars = info.get("BOARD_TOP_LEVEL_VARS", {})
+		arch = top_vars.get("ARCH")
+		if not arch:
+			family = top_vars.get("BOARDFAMILY")
+			arch = armbian_get_arch_for_family(family, armbian_paths["armbian_src_path"])
+			if arch:
+				top_vars["ARCH"] = arch
+		if arch:
+			info["ARCH"] = arch
+		else:
+			log.warning(f"Could not resolve ARCH for board '{board}' (family '{top_vars.get('BOARDFAMILY')}')")
 
 	return info_for_board
 
@@ -357,7 +496,7 @@ def armbian_run_command_and_parse_json_from_stdout(exec_cmd: list[str], params: 
 	try:
 		log.debug(f"Start calling Armbian command: {' '.join(exec_cmd)}")
 		result = subprocess.run(
-			exec_cmd,
+			exec_cmd + get_userpatches_path_params(),  # same userpatches directory as us, if it was pointed elsewhere
 			stdout=subprocess.PIPE,
 			check=True,
 			universal_newlines=False,  # universal_newlines messes up bash encoding, don't use, instead decode utf8 manually;
@@ -439,6 +578,18 @@ def gather_json_output_from_armbian(command: str, targets: list[dict]):
 		total = len(targets)
 		# get the number of processor cores on this machine
 		max_workers = multiprocessing.cpu_count() * 4  # use four times the number of cpu cores, that's the sweet spot
+		# Each pool worker keeps a pipe open in the parent and forks a config-dump
+		# subprocess (more pipes), so a high core count (e.g. 512 workers on a
+		# 128-core host) blows past the default soft open-file limit and the pool
+		# dies spawning workers ("OSError: [Errno 24] Too many open files"). Raise
+		# the soft RLIMIT_NOFILE to the hard limit so the workers have the fds.
+		try:
+			soft, hard = resource.getrlimit(resource.RLIMIT_NOFILE)
+			if soft < hard:
+				resource.setrlimit(resource.RLIMIT_NOFILE, (hard, hard))
+				log.info(f"Raised open-file limit {soft} -> {hard} for {max_workers} workers.")
+		except (ValueError, OSError) as e:
+			log.warning(f"Could not raise the open-file limit for {max_workers} workers: {e}")
 		log.info(f"Using {max_workers} workers for parallel processing.")
 		with concurrent.futures.ProcessPoolExecutor(max_workers=max_workers) as executor:
 			every_future = []

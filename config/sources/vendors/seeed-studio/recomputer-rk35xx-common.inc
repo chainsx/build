@@ -1,0 +1,447 @@
+# Common configuration for reComputer RK3576/RK3588 DevKit
+# Source this file from individual board configs.
+
+# Shared vendor-next U-Boot hooks
+source "${SRC}/config/sources/vendors/seeed-studio/u-boot-vendor-next.inc"
+
+# Open-KMD GPU overlay; stack implies SoC (BOOT_SOC is family-config time, not
+# yet loaded). rk3576: 6.1 has no such overlay, vendor-next only; rk3588: all vendor.
+case "${RECOMPUTER_GPU_STACK}" in
+	panfrost) [[ "${BRANCH}" == "vendor-next" ]] && DEFAULT_OVERLAYS="rockchip-rk3576-panfrost-gpu" ;;
+	panthor) [[ "${BRANCH}" == vendor* ]] && DEFAULT_OVERLAYS="rockchip-rk3588-panthor-gpu" ;;
+esac
+
+# Seeed APT repository configuration
+SEEED_APT_REPO_URL="https://seeed-studio.github.io/seeed_armbian_extension"
+SEEED_DEFAULT_ENABLE="${SEEED_DEFAULT_ENABLE:-"yes"}" # default all Seeed vendor features on unless explicitly disabled
+display_alert "$BOARD" "SEEED_DEFAULT_ENABLE is set to '${SEEED_DEFAULT_ENABLE}'" "info"
+
+# Configure Seeed APT repository in the image (persists for apt upgrade)
+function post_family_tweaks_bsp__seeed_configure_apt_source() {
+	display_alert "$BOARD" "Configuring Seeed APT repository" "info"
+
+	install -d -m 0755 "${destination}/usr/share/keyrings"
+	install -d -m 0755 "${destination}/etc/apt/sources.list.d"
+	curl -fsSL --connect-timeout 30 --retry 3 \
+		"${SEEED_APT_REPO_URL}/seeed-repo.gpg" |
+		gpg --dearmor > "${destination}/usr/share/keyrings/seeed-repo.gpg" 2> /dev/null
+
+	if [[ ! -s "${destination}/usr/share/keyrings/seeed-repo.gpg" ]]; then
+		exit_with_error "Failed to import Seeed GPG key"
+	fi
+
+	# All releases use the same dist (packages are built on bookworm, forward-compatible)
+	local SEEED_DIST="stable"
+
+	cat > "${destination}/etc/apt/sources.list.d/seeed.list" <<- EOF
+		deb [signed-by=/usr/share/keyrings/seeed-repo.gpg] ${SEEED_APT_REPO_URL} ${SEEED_DIST} main
+	EOF
+}
+
+# Helper: install packages from Seeed APT repo.
+# Imports GPG key, writes source, updates index, installs packages.
+# Automatically selects 'bookworm' or 'stable' distribution based on RELEASE.
+# Usage: seeed_recomputer_install_from_apt <package> [<package> ...]
+function seeed_recomputer_install_from_apt() {
+	(($#)) || return 0
+
+	# All releases use the same dist (packages are built on bookworm, forward-compatible)
+	local SEEED_DIST="stable"
+
+	# Import GPG key if not already present (dearmor to binary format for signed-by)
+	if [[ ! -f "${SDCARD}/usr/share/keyrings/seeed-repo.gpg" ]]; then
+		install -d -m 0755 "${SDCARD}/usr/share/keyrings"
+		curl -fsSL --noproxy '*' --connect-timeout 30 --retry 3 \
+			"${SEEED_APT_REPO_URL}/seeed-repo.gpg" |
+			gpg --dearmor > "${SDCARD}/usr/share/keyrings/seeed-repo.gpg" 2> /dev/null
+
+		if [[ ! -s "${SDCARD}/usr/share/keyrings/seeed-repo.gpg" ]]; then
+			exit_with_error "Failed to import Seeed GPG key"
+		fi
+	fi
+
+	# Write Seeed source if not present (or update distribution if mismatched)
+	local expected_source="deb [signed-by=/usr/share/keyrings/seeed-repo.gpg] ${SEEED_APT_REPO_URL} ${SEEED_DIST} main"
+	if [[ ! -f "${SDCARD}/etc/apt/sources.list.d/seeed.list" ]] ||
+		! grep -qF "${expected_source}" "${SDCARD}/etc/apt/sources.list.d/seeed.list" 2> /dev/null; then
+		cat > "${SDCARD}/etc/apt/sources.list.d/seeed.list" <<- EOF
+			${expected_source}
+		EOF
+	fi
+
+	chroot_sdcard_apt_get_update
+	chroot_sdcard_apt_get_install_download_only "$@"
+	chroot_sdcard_apt_get_install "$@"
+}
+
+# Install Seeed common packages (USB gadget, Morse tools).
+function pre_install_distribution_specific__recomputer_install_seeed_packages() {
+	display_alert "Installing Seeed packages from APT repo" "seeed-apt" "info"
+
+	declare -a pkgs=()
+	[[ "${SEEED_USB_GADGET_ENABLE:-"${SEEED_DEFAULT_ENABLE:-"yes"}"}" == "yes" ]] && pkgs+=(usbdevice-gadget-rk)
+	# morse-halow metapackage pins the whole version-locked stack: driver,
+	# firmware (MorseMicro/morse-firmware 974c7744), hostapd/wpa_supplicant
+	# builds and morsectrl.
+	[[ "${SEEED_MORSE_ENABLE:-no}" == "yes" ]] && pkgs+=(morse-halow)
+
+	seeed_recomputer_install_from_apt "${pkgs[@]}" # this does nothing if array is empty
+
+	display_alert "Seeed packages installed successfully" "seeed-apt: ${pkgs[*]}" "info"
+}
+
+# USB gadget defaults (ACM + RNDIS, usb0 management link)
+function post_family_tweaks__recomputer_enable_usb_gadget_defaults() {
+	if [[ "${SEEED_USB_GADGET_ENABLE:-"${SEEED_DEFAULT_ENABLE:-"yes"}"}" == "no" ]]; then
+		display_alert "$BOARD" "Skipping USB gadget defaults (SEEED_USB_GADGET_ENABLE=no)" "info"
+		return 0
+	fi
+
+	display_alert "$BOARD" "Configuring USB gadget defaults (ACM + RNDIS, usb0 management link)" "info"
+
+	do_with_retries 3 chroot_sdcard_apt_get_install dnsmasq
+
+	# USB gadget mode selection (ACM serial + RNDIS network)
+	cat > "${SDCARD}/etc/init.d/.usb_config" <<- EOF
+		usb_acm_en
+		usb_rndis_en
+	EOF
+
+	# NM static IP connection for usb0
+	mkdir -p "${SDCARD}/etc/NetworkManager/system-connections"
+	cat > "${SDCARD}/etc/NetworkManager/system-connections/usb0-static.nmconnection" <<- EOF
+		[connection]
+		id=usb0-static
+		type=ethernet
+		interface-name=usb0
+		autoconnect=true
+
+		[ipv4]
+		address1=192.168.42.1/24
+		method=manual
+		never-default=true
+
+		[ipv6]
+		method=disabled
+	EOF
+	chmod 600 "${SDCARD}/etc/NetworkManager/system-connections/usb0-static.nmconnection"
+
+	# dnsmasq DHCP on usb0
+	mkdir -p "${SDCARD}/etc/dnsmasq.d"
+	cat > "${SDCARD}/etc/dnsmasq.d/usb0-dhcp.conf" <<- EOF
+		interface=usb0
+		bind-dynamic
+		port=0
+		dhcp-range=192.168.42.100,192.168.42.150,255.255.255.0,12h
+		dhcp-option=option:router
+		dhcp-option=option:dns-server
+	EOF
+
+	# serial-getty@ttyGS0: drop the boot-time BindsTo and keep Restart=always.
+	# PrivateDevices=no plus an explicit ttyGS0 argument avoids Noble's fatal
+	# ttyname(STDIN) failure. Keep systemd-executor off the gadget TTY: without
+	# a USB host, its pre-exec reset/probe blocks in n_tty_write. agetty opens
+	# ttyGS0 itself, and -w waits for CR. Fresh images need an instance-specific
+	# autologin override: this normal-login ExecStart would otherwise take
+	# precedence over the generic serial-getty template override.
+	mkdir -p "${SDCARD}/usr/local/bin"
+	cat > "${SDCARD}/usr/local/bin/login-ns.sh" <<- 'WRAPPER_EOF'
+#!/bin/sh
+# Run login in PID 1's mount namespace if a private /dev is ever restored;
+# no-op under PrivateDevices=no. `exec` avoids sharing tty fds with login.
+exec nsenter -t 1 -m -- /bin/login "$@"
+	WRAPPER_EOF
+	chmod 0755 "${SDCARD}/usr/local/bin/login-ns.sh"
+
+	mkdir -p "${SDCARD}/etc/systemd/system/serial-getty@ttyGS0.service.d"
+	cat > "${SDCARD}/etc/systemd/system/serial-getty@ttyGS0.service.d/after-usbdevice.conf" <<- EOF
+		[Unit]
+		BindsTo=
+		After=usbdevice.service
+		Wants=usbdevice.service
+
+		[Service]
+		RestartSec=3
+		PrivateDevices=no
+		TTYPath=
+		TTYReset=no
+		TTYVHangup=no
+		StandardInput=null
+		StandardOutput=journal
+		StandardError=journal
+		ExecStart=
+		# -w: no output until CR (avoids buffered boot garbage on first connect)
+		ExecStart=-/sbin/agetty -w -o '-- \\u' --noreset --noclear --keep-baud 115200,57600,38400,9600 -l /usr/local/bin/login-ns.sh ttyGS0 linux
+	EOF
+
+	if [[ $CONSOLE_AUTOLOGIN == yes ]]; then
+		# firstlogin removes this instance override along with the generic one;
+		# after-usbdevice.conf then supplies ordinary username/password login.
+		cat > "${SDCARD}/etc/systemd/system/serial-getty@ttyGS0.service.d/override.conf" <<- EOF
+			[Service]
+			ExecStart=
+			ExecStart=-/usr/lib/armbian/armbian-autologin-agetty ttyGS0 \$TERM
+		EOF
+	fi
+
+	chroot_sdcard systemctl --no-reload enable usbdevice.service
+	chroot_sdcard systemctl --no-reload enable dnsmasq.service
+	# The SERIALCON udev rule starts the gadget getty once ttyGS0 appears.
+
+	# usbdevice.service: retry on failure + tell NM to manage usb0 + bring link up
+	mkdir -p "${SDCARD}/etc/systemd/system/usbdevice.service.d"
+	cat > "${SDCARD}/etc/systemd/system/usbdevice.service.d/10-retry.conf" <<- EOF
+		[Service]
+		Restart=on-failure
+		RestartSec=5
+		ExecStartPost=/usr/bin/nmcli device set usb0 managed yes
+		ExecStartPost=/sbin/ip link set usb0 up
+	EOF
+
+}
+
+# Bound plymouth-quit-wait: stock TimeoutSec=0 waits for plymouthd forever, and
+# on headless boards nothing quits plymouthd — every unit After= it (all gettys,
+# multi-user/graphical target) deadlocks until reboot.
+function post_family_tweaks__recomputer_plymouth_quit_wait_timeout() {
+	display_alert "$BOARD" "Bounding plymouth-quit-wait timeout (headless boot deadlock)" "info"
+
+	mkdir -p "${SDCARD}/etc/systemd/system/plymouth-quit-wait.service.d"
+	cat > "${SDCARD}/etc/systemd/system/plymouth-quit-wait.service.d/10-timeout.conf" <<- EOF
+		[Service]
+		# Overrides the stock TimeoutSec=0 (infinite)
+		TimeoutStartSec=10
+	EOF
+
+}
+
+# Auto-mount USB storage under /media/<first-user>/ (DE-agnostic)
+function post_family_tweaks__recomputer_usb_auto_mount() {
+	if [[ "${SEEED_AUTOMOUNT_ENABLE:-"${SEEED_DEFAULT_ENABLE:-"yes"}"}" == "no" ]]; then
+		display_alert "$BOARD" "Skipping USB auto-mount (SEEED_AUTOMOUNT_ENABLE=no)" "info"
+		return 0
+	fi
+
+	display_alert "$BOARD" "Installing USB auto-mount" "info"
+
+	# Helper script: mount/unmount USB device under /media/<first-user>/LABEL
+	install -d -m 0755 "${SDCARD}/usr/local/bin"
+	install -m 0755 "$SRC/packages/bsp/seeed/usb-automount" "${SDCARD}/usr/local/bin/usb-automount"
+
+	# Systemd template service: one instance per USB partition
+	cat > "${SDCARD}/etc/systemd/system/usb-automount@.service" <<- EOF
+		[Unit]
+		Description=Auto-mount USB device %i
+		BindsTo=dev-%i.device
+		After=dev-%i.device
+
+		[Service]
+		Type=oneshot
+		RemainAfterExit=yes
+		ExecStart=/usr/local/bin/usb-automount add /dev/%i '' ''
+		ExecStop=/usr/local/bin/usb-automount remove /dev/%i '' ''
+	EOF
+
+	# Udev rule: trigger systemd service when USB partition appears
+	mkdir -p "${SDCARD}/etc/udev/rules.d"
+	cat > "${SDCARD}/etc/udev/rules.d/80-udisks-auto-mount.rules" <<- EOF
+		ACTION=="add", SUBSYSTEM=="block", ENV{ID_FS_TYPE}=="?*", ENV{ID_BUS}=="usb", ENV{ID_PART_ENTRY_NUMBER}=="?*", ENV{UDISKS_IGNORE}="1", TAG+="systemd", ENV{SYSTEMD_WANTS}+="usb-automount@%k.service"
+	EOF
+}
+
+# Add /usr/sbin and /sbin to PATH for all users
+function post_family_tweaks__recomputer_add_sbin_to_path() {
+	display_alert "$BOARD" "Adding sbin directories to PATH" "info"
+
+	mkdir -p "${SDCARD}/etc/profile.d"
+	cat > "${SDCARD}/etc/profile.d/custom-path.sh" <<- 'EOF'
+		# Add sbin directories to PATH for ifconfig and other admin tools
+		case ":$PATH:" in
+		  *":/usr/sbin:"*) ;;
+		  *) [ -d /usr/sbin ] && PATH="/usr/sbin:$PATH" ;;
+		esac
+		case ":$PATH:" in
+		  *":/sbin:"*) ;;
+		  *) [ -d /sbin ] && PATH="/sbin:$PATH" ;;
+		esac
+		export PATH
+	EOF
+
+	chmod +x "${SDCARD}/etc/profile.d/custom-path.sh"
+}
+
+# DMA heap — the GPU stack needs /dev/dma_heap and render node access.
+function post_family_tweaks__recomputer_mali_dma_heap_permissions() {
+	display_alert "$BOARD" "Setting DMA heap permissions for Mali GPU" "info"
+
+	# Ubuntu's gdm greeter runs as dynamic users (gdm-greeter-XXXX) that no
+	# usermod can reach; uaccess ACLs are the only mechanism covering both
+	# them and regular logins. Tag the nodes so logind grants the active
+	# session user an ACL (nodes stay 0660). Without this the greeter cannot
+	# open /dev/dri/renderD* or /dev/dma_heap/* and mutter dies with
+	# "Failed to create gbm device" -> "No GPUs found".
+	mkdir -p "${SDCARD}/etc/udev/rules.d/"
+	cat > "${SDCARD}/etc/udev/rules.d/50-mali-dma-heap.rules" <<- 'EOF'
+		SUBSYSTEM=="dma_heap", GROUP="render", MODE="0660", TAG+="uaccess"
+		SUBSYSTEM=="drm", KERNEL=="renderD*", TAG+="uaccess"
+	EOF
+
+	# Debian uses a static gdm user; group membership still helps there.
+	chroot_sdcard usermod -aG render Debian-gdm 2> /dev/null || true
+	chroot_sdcard usermod -aG video Debian-gdm 2> /dev/null || true
+}
+
+# X11 — OutputClass matches rockchip DRM
+function post_family_tweaks__recomputer_mali_x11_kms_config() {
+	display_alert "$BOARD" "Configuring X11 for Rockchip KMS" "info"
+
+	mkdir -p "${SDCARD}"/etc/X11/xorg.conf.d/
+	cat > "${SDCARD}"/etc/X11/xorg.conf.d/10-rockchip-kms.conf <<- 'EOF'
+		Section "OutputClass"
+		    Identifier  "RockchipDRM"
+		    MatchDriver "rockchip"
+		    Driver      "modesetting"
+		    Option      "PrimaryGPU"     "yes"
+		EndSection
+	EOF
+}
+
+# Open-source GPU driver (panthor / panfrost) needs a clean Mesa userspace:
+# libmali blob must be removed AND Mesa's libEGL/libGLES .so files restored.
+# The libmali deb's postinst deletes libEGL.so.1.1.0 and libGLESv2.so.2.1.0
+# (not just the symlinks) to force apps onto its own wrapper. A plain
+# ldconfig cannot bring them back; only a --reinstall of libegl1/libgles2
+# restores the .so files. Without this, GNOME Shell fails with
+# "Failed to create gbm device" → "No GPUs found".
+function post_family_tweaks__recomputer_panthor_userspace_cleanup() {
+	[[ "${RECOMPUTER_GPU_STACK:-mali}" == "panthor" || "${RECOMPUTER_GPU_STACK:-mali}" == "panfrost" ]] || return 0
+
+	display_alert "$BOARD" "Removing Mali userspace wrappers for ${RECOMPUTER_GPU_STACK}" "info"
+	local LIB_DIR="${SDCARD}/usr/lib/aarch64-linux-gnu"
+
+	rm -f "${SDCARD}/etc/ld.so.conf.d/00-aarch64-mali.conf"
+	rm -rf "${LIB_DIR}/mali"
+	rm -f "${SDCARD}/usr/share/glvnd/egl_vendor.d/00_mali.json"
+
+	# libmali deb deleted Mesa's libEGL/libGLES .so bodies; restore them.
+	chroot_sdcard_apt_get_install --no-install-recommends \
+		--reinstall libegl1 libgles2 libegl-mesa0
+	chroot_sdcard ldconfig
+}
+
+# Mali EGL — bypass libglvnd for EGL/GLES so GLVND does not fall back to Mesa/llvmpipe.
+# When MALI_USE_SYSTEM_GBM=yes, also remove Mali deb's ldconfig entry and stubs
+# to prevent mali/ wrappers from shadowing our direct libmali.so.1 symlinks.
+# RK3588 keeps the ldconfig entry so libMaliOpenCL remains discoverable.
+function post_family_tweaks__recomputer_mali_egl_override() {
+	if [[ "${RECOMPUTER_GPU_STACK:-mali}" == "panthor" || "${RECOMPUTER_GPU_STACK:-mali}" == "panfrost" ]]; then
+		display_alert "$BOARD" "Skipping Mali EGL override for ${RECOMPUTER_GPU_STACK}" "info"
+		return 0
+	fi
+
+	display_alert "$BOARD" "Replacing libglvnd EGL/GLES with Mali" "info"
+	local LIB_DIR="${SDCARD}/usr/lib/aarch64-linux-gnu"
+
+	# Remove libglvnd ELF files — ldconfig restores soname symlinks from their SONAME.
+	for f in libEGL.so.1.1.0 libGLESv2.so.2.1.0; do
+		rm -f "${LIB_DIR}/${f}"
+	done
+
+	# Replace soname symlinks with direct Mali links
+	for f in libEGL.so.1 libGLESv2.so.2; do
+		rm -f "${LIB_DIR}/${f}"
+		ln -sf libmali.so.1 "${LIB_DIR}/${f}"
+	done
+
+	# Remove Mali deb's ldconfig entry and stubs — they shadow our symlinks.
+	# Only done when MALI_USE_SYSTEM_GBM=yes; RK3588 keeps them for OpenCL.
+	if [[ "${MALI_USE_SYSTEM_GBM}" == "yes" ]]; then
+		rm -f "${SDCARD}/etc/ld.so.conf.d/00-aarch64-mali.conf"
+		rm -f "${LIB_DIR}/mali/libEGL.so" "${LIB_DIR}/mali/libEGL.so.1" \
+			"${LIB_DIR}/mali/libGLESv2.so" "${LIB_DIR}/mali/libGLESv2.so.2" \
+			"${LIB_DIR}/mali/libGLESv1_CM.so" "${LIB_DIR}/mali/libGLESv1_CM.so.1" \
+			"${LIB_DIR}/mali/libwayland-egl.so" "${LIB_DIR}/mali/libwayland-egl.so.1"
+	fi
+
+	# Mali EGL vendor JSON for libglvnd-aware apps
+	mkdir -p "${SDCARD}"/usr/share/glvnd/egl_vendor.d/
+	cat > "${SDCARD}"/usr/share/glvnd/egl_vendor.d/00_mali.json <<- 'EOF'
+		{
+		    "file_format_version" : "1.0.0",
+		    "ICD" : {
+		        "library_path" : "libmali.so.1"
+		    }
+		}
+	EOF
+}
+
+# GBM fixup: MALI_USE_SYSTEM_GBM=yes (board config) means delete Mali's bundled
+# GBM stub and keep system libgbm. The Mali deb includes a 5928-byte libgbm stub
+# (2020) that can cause red/blue color swap on DRM outputs due to incorrect pixel
+# format in buffer allocation. Default is to use Mali GBM (RK3588).
+function pre_umount_final_image__recomputer_mali_gbm_fixup() {
+	local LIB_DIR="${SDCARD}/usr/lib/aarch64-linux-gnu"
+
+	if [[ "${RECOMPUTER_GPU_STACK:-mali}" == "panthor" || "${RECOMPUTER_GPU_STACK:-mali}" == "panfrost" ]]; then
+		display_alert "$BOARD" "Using Mesa GBM for ${RECOMPUTER_GPU_STACK}" "info"
+		rm -f "${SDCARD}/etc/ld.so.conf.d/00-aarch64-mali.conf"
+		rm -rf "${LIB_DIR}/mali"
+		chroot_sdcard ldconfig
+		return 0
+	fi
+
+	if [[ "${MALI_USE_SYSTEM_GBM}" == "yes" ]]; then
+		display_alert "$BOARD" "Using system libgbm" "info"
+		rm -f "${LIB_DIR}/mali/libgbm.so" "${LIB_DIR}/mali/libgbm.so.1"
+	else
+		display_alert "$BOARD" "Using Mali GBM" "info"
+		chroot_sdcard dpkg-divert --rename \
+			--divert /usr/lib/aarch64-linux-gnu/libgbm.so.1.0.0.mesa \
+			/usr/lib/aarch64-linux-gnu/libgbm.so.1.0.0 2> /dev/null || true
+		rm -f "${LIB_DIR}/libgbm.so.1"
+		ln -sf mali/libgbm.so.1 "${LIB_DIR}/libgbm.so.1"
+	fi
+}
+
+# Patch armbian-firstlogin: disable GDM auto-login.
+# Upstream sets AutomaticLoginEnable=true and relies on a background
+# (sleep 20; sed) to disable it, which is unreliable and gets killed.
+# Force AutomaticLoginEnable=false so GDM always prompts for password.
+function post_family_tweaks__recomputer_disable_gdm_autologin() {
+	display_alert "$BOARD" "Disabling GDM auto-login in armbian-firstlogin" "info"
+	sed -i 's/AutomaticLoginEnable = true/AutomaticLoginEnable = false/' \
+		"${SDCARD}/usr/lib/armbian/armbian-firstlogin"
+}
+
+# Enable Seeed's external extension via the extensions/seeed-extension.sh
+# wrapper (pinned-tag fetch + sub-extension cascade). Entry point for Seeed's
+# own builds; Armbian CI uses ENABLE_EXTENSIONS=seeed-extension instead.
+# Must run before initialize_extension_manager (enable_extension() bails after).
+if [[ "${ENABLE_SEEED_RK_EXTENSION:-no}" == "yes" ]]; then
+	enable_extension "seeed-extension"
+fi
+
+# Disable armbian-hardware-optimize — the BSP kernel handles DVFS via DT OPP
+# tables + devfreq, and IRQ affinity is a no-op for seeed-rk35xx families
+# (no matching case in the script). The service's USB quirks function also
+# risks corrupting /boot/armbianEnv.txt with multiple non-atomic sed -i writes.
+function post_family_tweaks__recomputer_rk35xx_disable_armbian_hardware_optimize() {
+	display_alert "$BOARD" "Removing armbian-hardware-optimize.service" "info"
+
+	chroot_sdcard systemctl --no-reload disable armbian-hardware-optimize.service 2> /dev/null || true
+	rm -f "${SDCARD}"/lib/systemd/system/armbian-hardware-optimize.service
+}
+
+# Create armbianEnv.txt.dist at build time.
+# Protects against sed -i + power loss corruption.
+function pre_umount_final_image__recomputer_armbianenv_backup() {
+	display_alert "$BOARD" "Creating armbianEnv.txt.dist fallback" "info"
+
+	local env_file="${MOUNT}/boot/armbianEnv.txt"
+	local dist_file="${MOUNT}/boot/armbianEnv.txt.dist"
+
+	if [[ -f "${env_file}" ]]; then
+		cp -a "${env_file}" "${dist_file}"
+		display_alert "$BOARD" "armbianEnv.txt.dist created"
+	fi
+}

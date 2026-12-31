@@ -14,11 +14,109 @@
 [[ -n "$DISTRIB_CODENAME" && -f /etc/armbian-distribution-status ]] && DISTRIBUTION_STATUS=$(grep "^$DISTRIB_CODENAME" /etc/armbian-distribution-status | cut -d"=" -f2 | cut -d";" -f1)
 
 . /etc/armbian-release
+. /usr/lib/armbian/armbian-common
+
+# ONLINE_LOOKUPS=no: no request to an external server that the user did not ask for.
+ONLINE_LOOKUPS="yes"
+# shellcheck source=/dev/null
+[[ -f /etc/default/armbian-online-lookups ]] && . /etc/default/armbian-online-lookups
+
+# Cleanup gate: EXIT trap removes the marker only after FIRSTLOGIN_SUCCESS=1,
+# so power-loss or mid-run failure reruns firstlogin on next boot.
+FIRSTLOGIN_SUCCESS=0
+_firstlogin_cleanup() {
+	# locale-gen runs in the background (set_timezone_and_locales). The login after
+	# this setup needs the locale.
+	[[ -n "${LOCALE_GEN_PID:-}" ]] && wait "${LOCALE_GEN_PID}" 2> /dev/null
+	if [ "$FIRSTLOGIN_SUCCESS" = "1" ]; then
+		rm -f /root/.not_logged_in_yet
+		sync -f /root 2>/dev/null || sync
+	fi
+}
+trap _firstlogin_cleanup EXIT
+# DM takeover (gdm/lightdm) sends SIGHUP to the console's foreground process
+# while bash is mid-command. An untrapped SIGHUP kills bash mid-flight and its
+# EXIT trap gets cut short: builtins still run, but external commands (rm) do
+# not survive the dying shell. Handle the signal in normal execution context
+# instead — cleanup runs fully, then exit.
+trap '_firstlogin_cleanup; exit' HUP INT TERM
+
+# armbian-firstrun-gui images defer the root filesystem resize until the first login is done.
+# Run it before the reboot checks that follow. PRESET_DEFER_ROOTFS_RESIZE=1: the wizard can
+# still copy the small system to another drive, it starts the resize itself:
+#   rm -f /root/.defer_rootfs_resize; systemctl restart armbian-resize-filesystem
+# Without that, the next boot resizes (no first login is pending then).
+release_rootfs_resize() {
+	[[ -f /root/.defer_rootfs_resize ]] || return 0
+	[[ "${PRESET_DEFER_ROOTFS_RESIZE}" == 1 ]] && return 0
+	rm -f /root/.defer_rootfs_resize
+	# Wait for it: the reboot check below reads /var/run/resize2fs-reboot.
+	echo -e "\nResizing the root filesystem. On a large drive this takes some minutes.\n"
+	systemctl restart armbian-resize-filesystem || true
+}
+
+# PRESET_DEFER_ROOTFS_RESIZE=1: the wizard still shows its install page after the setup.
+# A display manager takes the screen from it. The units in this file start when the
+# wizard ends: armbian-firstrun-gui.service (ExecStopPost) or start_desktop_later below.
+DESKTOP_START_FILE=/run/armbian-firstrun-gui.start-later
+
+# Start the desktop units now, or after the wizard.
+start_desktop() {
+	if [[ "${PRESET_DEFER_ROOTFS_RESIZE}" == 1 ]]; then
+		printf '%s\n' "$@" >> "${DESKTOP_START_FILE}"
+		return 0
+	fi
+	ignore_logout_stop
+	systemctl --no-block start "$@" 2> /dev/null
+}
+
+# A display manager stops getty@tty1 and with it this login. systemctl can still run then:
+# its end by SIGTERM or SIGHUP prints "Terminated" or "Hangup" on the console.
+# This script ends the login itself.
+ignore_logout_stop() {
+	trap '' TERM HUP
+}
+
+# A display manager takes the screen: end the root login on tty1. Only on tty1 itself:
+# the wizard runs this script on a pseudo terminal and reads exit code 1 as a failure.
+logout_console() {
+	[[ "$(tty)" == /dev/tty1 ]] && who -la | grep root | grep -q tty1 && exit 1
+}
+
+# The wizard ended: start the units that start_desktop kept.
+start_desktop_later() {
+	[[ -f "${DESKTOP_START_FILE}" ]] || return 0
+	ignore_logout_stop
+	xargs -r systemctl --no-block start < "${DESKTOP_START_FILE}" 2> /dev/null
+	rm -f "${DESKTOP_START_FILE}"
+}
+
+# Units to start once the first login is complete: extensions list them in files here, one unit per line
+# (empty lines and lines starting with # are skipped). They are enabled, then started like the desktop
+# (after the wizard, see start_desktop). Eg. a media center that takes the screen.
+FIRSTLOGIN_START_UNITS_DIR=/etc/armbian/firstlogin/on-completed-start-units.d
+
+start_units_on_completed() {
+	local -a units=()
+	local units_file unit
+	for units_file in "${FIRSTLOGIN_START_UNITS_DIR}"/*; do
+		[[ -f "${units_file}" ]] || continue
+		while read -r unit _; do
+			[[ -z "${unit}" || "${unit}" == \#* ]] && continue
+			units+=("${unit}")
+		done < "${units_file}"
+	done
+	[[ ${#units[@]} -gt 0 ]] || return 0
+	systemctl -q enable "${units[@]}" 2> /dev/null
+	start_desktop "${units[@]}"
+}
 
 check_abort() {
 
 	echo -e "\nDisabling user account creation procedure\n"
-	rm -f /root/.not_logged_in_yet
+	FIRSTLOGIN_SUCCESS=1
+	release_rootfs_resize
+	start_units_on_completed
 	if [[ ${USER_SHELL} == zsh ]]; then
 		printf "\nYou selected \e[0;91mZSH\x1B[0m as your default shell. If you want to use it right away, please logout and login! \n\n"
 	fi
@@ -51,8 +149,6 @@ createYAML() {
    local YAML="network:\n"
     YAML+="  $DEVTYPE:\n"
     YAML+="    $DEVICE_NAME:\n"
-	if [[ "${PRESET_NET_USE_STATIC}" == 0 ]]; then		YAML+="      dhcp4: yes\n";fi
-	if [[ "${PRESET_NET_USE_STATIC}" == 0 ]]; then		YAML+="      dhcp6: yes\n";fi
 	if [[ "${PRESET_NET_USE_STATIC}" == 1 ]]; then
 		YAML+="      addresses:\n"
 		YAML+="        - $PRESET_NET_STATIC_IP/$PRESET_NET_STATIC_MASK\n"
@@ -61,12 +157,18 @@ createYAML() {
 		if [[ -n "${PRESET_NET_STATIC_GATEWAY}" ]]; then   YAML+="          via: ${PRESET_NET_STATIC_GATEWAY}\n";fi
 		if [[ -n "${PRESET_NET_STATIC_DNS}" ]]; then       YAML+="      nameservers:\n"; fi
 		if [[ -n "${PRESET_NET_STATIC_DNS}" ]]; then       YAML+="        addresses: [$PRESET_NET_STATIC_DNS]\n"; fi
+	else
+		YAML+="      dhcp4: yes\n"
+		YAML+="      dhcp6: yes\n"
 	fi
 	if [[ "${PRESET_NET_WIFI_ENABLED}" == 1 ]]; then
 		if [[ -n "${PRESET_NET_WIFI_COUNTRYCODE}" ]]; then YAML+="      regulatory-domain: $PRESET_NET_WIFI_COUNTRYCODE\n"; fi
 		if [[ -n "${PRESET_NET_WIFI_SSID}" ]]; then        YAML+="      access-points:\n"; fi
 		if [[ -n "${PRESET_NET_WIFI_SSID}" ]]; then        YAML+="        \"$PRESET_NET_WIFI_SSID\":\n"; fi
-		if [[ -n "${PRESET_NET_WIFI_KEY}" ]]; then         YAML+="          password: \"$PRESET_NET_WIFI_KEY\"\n" ; fi
+		if [[ -n "${PRESET_NET_WIFI_KEY}" ]]; then
+			YAML+="          password: |-\n"
+			YAML+="            $PRESET_NET_WIFI_KEY\n"
+		fi
 	fi
 	printf "%s" "$YAML"
 }
@@ -91,7 +193,10 @@ do_firstrun_automated_network_configuration()
 		source "$fp_config"
 
 		# Obtain backward configuration compatibility
-		PRESET_NET_STATIC_DNS=${PRESET_NET_STATIC_DNS// /,}
+		# DNS may be separated by spaces, commas or both ("8.8.8.8, 1.1.1.1", as
+		# Armbian Imager suggests); netplan needs a plain comma list, an empty
+		# element ("8.8.8.8,,1.1.1.1") is invalid YAML and breaks the network.
+		PRESET_NET_STATIC_DNS=$(tr -s ', ' ',' <<< "${PRESET_NET_STATIC_DNS}" | sed 's/^,//; s/,$//')
 		PRESET_NET_STATIC_MASK=$(mask2cidr $PRESET_NET_STATIC_MASK)
 
 		#-----------------------------------------------------------------------------
@@ -101,6 +206,23 @@ do_firstrun_automated_network_configuration()
 			# - Get name of 1st available ethernet and wifi adapter
 			eth_index="$(ip link | awk -F: '$0 !~ "lo|vir|wl|^[^0-9]"{print $2;getline}' | sed 's/^[ \t]*//' | grep "^e" | head -1)"
 			wlan_index="$(iw dev | awk '$1=="Interface"{print $2}' | head -n 1)"
+
+			# A USB adapter that loads its firmware can show up after the login.
+			if [[ $PRESET_NET_WIFI_ENABLED == 1 && -z $wlan_index ]]; then
+				echo -e "\nWaiting for the Wi-Fi adapter ..."
+				for _ in {1..15}; do
+					sleep 1
+					[[ -n "$(iw dev | awk '$1=="Interface"')" ]] && break
+				done
+				# udev may still rename it
+				udevadm settle --timeout=10 > /dev/null 2>&1
+				wlan_index="$(iw dev | awk '$1=="Interface"{print $2}' | head -n 1)"
+				# A file with no interface name makes netplan reject the whole configuration.
+				if [[ -z $wlan_index ]]; then
+					echo "No Wi-Fi adapter found, Wi-Fi is not configured."
+					PRESET_NET_WIFI_ENABLED=0
+				fi
+			fi
 
 			local CONFIG_NAME="-dhcp"
 			# for static IP we only append settings
@@ -116,23 +238,31 @@ do_firstrun_automated_network_configuration()
 
 						DEVICE_NAME=${wlan_index}
 						DEVTYPE=wifis
-						echo -e "$(createYAML)" > /etc/netplan/30-${DEVTYPE}${CONFIG_NAME}.yaml
-						chmod 600 /etc/netplan/30-${DEVTYPE}${CONFIG_NAME}.yaml
-						#Enable Wlan, disable Eth
+						local _f="/etc/netplan/30-${DEVTYPE}${CONFIG_NAME}.yaml"
+						if echo -e "$(createYAML)" > "${_f}.tmp"; then
+							atomic_write "${_f}.tmp" "${_f}" 600 || return 1
+						else
+							rm -f "${_f}.tmp"
+							return 1
+						fi
 						PRESET_NET_ETHERNET_ENABLED=0
 						netplan apply > /dev/null 2>&1
 
 				# - Ethernet enable
-				elif [[ $PRESET_NET_ETHERNET_ENABLED == 1 ]]; then
+				elif [[ $PRESET_NET_ETHERNET_ENABLED == 1 && -n $eth_index ]]; then
 
 						# remove dhcp config
 						rm -f /etc/netplan/10-dhcp-all-interfaces.yaml
 
 						DEVICE_NAME=${eth_index}
 						DEVTYPE=ethernets
-						echo -e "$(createYAML)" > /etc/netplan/30-${DEVTYPE}${CONFIG_NAME}.yaml
-						chmod 600 /etc/netplan/30-${DEVTYPE}${CONFIG_NAME}.yaml
-						# Enable Eth, disable Wlan
+						local _f="/etc/netplan/30-${DEVTYPE}${CONFIG_NAME}.yaml"
+						if echo -e "$(createYAML)" > "${_f}.tmp"; then
+							atomic_write "${_f}.tmp" "${_f}" 600 || return 1
+						else
+							rm -f "${_f}.tmp"
+							return 1
+						fi
 						PRESET_NET_WIFI_ENABLED=0
 						netplan apply > /dev/null 2>&1
 				fi
@@ -223,7 +353,7 @@ set_shell() {
 					echo "$i) $o"
 					((i++)) || true
 				done
-				if [ -z $PRESET_USER_SHELL ];then
+				if [[ -z $PRESET_USER_SHELL && $preset_unattended != 1 ]]; then
 					read -r reply
 				else
 					reply=1
@@ -257,21 +387,141 @@ set_shell() {
 	SHELL_PATH=$(grep "/$USER_SHELL$" /etc/shells | tail -1)
 	chsh -s "$(grep -iF "/$USER_SHELL" /etc/shells | tail -1)"
 
-	# change shell for future users
-	sed -i "s|^SHELL=.*|SHELL=${SHELL_PATH}|" /etc/default/useradd
-	sed -i "s|^DSHELL=.*|DSHELL=${SHELL_PATH}|" /etc/adduser.conf
+	# Change shell for future users. useradd reads /etc/default/useradd;
+	# /etc/adduser.conf is optional, so guard that edit.
+	local _f="/etc/default/useradd"
+	if sed "s|^SHELL=.*|SHELL=${SHELL_PATH}|" "${_f}" > "${_f}.tmp"; then
+		atomic_write "${_f}.tmp" "${_f}" || return 1
+	else
+		rm -f "${_f}.tmp"
+		return 1
+	fi
+	if [[ -f /etc/adduser.conf ]]; then
+		_f="/etc/adduser.conf"
+		if sed "s|^DSHELL=.*|DSHELL=${SHELL_PATH}|" "${_f}" > "${_f}.tmp"; then
+			atomic_write "${_f}.tmp" "${_f}" || return 1
+		else
+			rm -f "${_f}.tmp"
+			return 1
+		fi
+	fi
 
+}
+
+# List locales for a country code (all locales when empty). Prefer UTF-8.
+find_locales() {
+	local list
+	list=$(grep territory /usr/share/i18n/locales/* | grep _"$1" | cut -d ":" -f 1 | cut -d "/" -f 6 |
+		xargs -I{} grep {} /usr/share/i18n/SUPPORTED)
+	{ grep "UTF-8$" <<< "${list}" || echo "${list}"; } | cut -d " " -f 1
+}
+
+# Print "timezone|country code" for this machine. Try the next service when one
+# fails or is rate limited. Print nothing when all fail.
+# At first login, DNS or the network can still be starting: retry all services 3 times.
+# The clock can be wrong before NTP sync, then TLS fails: ip-api.com uses plain HTTP.
+# Cloudflare at 1.1.1.1 needs no DNS. It gives the country only; the timezone comes
+# from zone.tab when the country has one zone. -k: a wrong clock must not break it.
+# Failures go to the journal: journalctl -t armbian-firstlogin
+geolocate() {
+	local round url filter json rc tz cc dns_failed
+	local -a opts
+	echo -e "\nDetecting location ..." >&2
+	for round in 1 2 3; do
+		# a dead resolver makes each curl wait for its timeout: test DNS once per round
+		dns_failed=0
+		timeout 4 getent hosts ipinfo.io > /dev/null 2>&1 || dns_failed=1
+		while IFS=' ' read -r url filter; do
+			# DNS failed: use only services at an IP address
+			[[ ${dns_failed} == 1 && ! "${url}" =~ ^https?://[0-9.]+/ ]] && continue
+			opts=(--connect-timeout 3 --max-time 6 -s)
+			[[ "${filter}" == trace ]] && opts+=(-k)
+			json=$(curl "${opts[@]}" "${url}")
+			rc=$?
+			if [[ "${filter}" == trace ]]; then
+				cc=$(sed -n 's/^loc=//p' <<< "${json}")
+				tz=$(awk -F'\t' -v cc="${cc}" '$1 == cc {print $3}' /usr/share/zoneinfo/zone.tab 2> /dev/null)
+				[[ $(wc -l <<< "${tz}") == 1 ]] || tz=""
+			else
+				IFS='|' read -r tz cc < <(jq -r "${filter}" <<< "${json}" 2> /dev/null)
+			fi
+			[[ -n "${tz}" && -f "/usr/share/zoneinfo/${tz}" ]] || tz=""
+			[[ "${cc}" =~ ^[A-Z]{2}$ ]] || cc=""
+			if [[ -n "${tz}" || ( -n "${cc}" && "${filter}" == trace ) ]]; then
+				echo "${tz}|${cc}"
+				return 0
+			fi
+			logger -t armbian-firstlogin "geolocation: ${url} failed, try ${round}, curl exit ${rc}, reply: ${json:0:80}"
+		done <<- EOT
+			https://ipwhois.app/json/${PUBLIC_IP} "\(.timezone // "")|\(.country_code // "")"
+			https://ipinfo.io/json "\(.timezone // "")|\(.country // "")"
+			https://ipwho.is/ "\(.timezone.id // "")|\(.country_code // "")"
+			https://get.geojs.io/v1/ip/geo.json "\(.timezone // "")|\(.country_code // "")"
+			https://ipapi.co/json/ "\(.timezone // "")|\(.country_code // "")"
+			http://ip-api.com/json/ "\(.timezone // "")|\(.countryCode // "")"
+			https://1.1.1.1/cdn-cgi/trace trace
+		EOT
+		# no route to the internet: retries do not help
+		ip route get 1.1.1.1 > /dev/null 2>&1 || break
+		[[ ${round} -lt 3 ]] && sleep 5
+	done
+	return 1
+}
+
+# Install the translations for locale $1 on desktop images. armbian-config
+# picks the packages for /etc/default/locale. Without a network, or with an
+# armbian-config that does not have the command, the setup continues.
+install_translations() {
+	# The translations of the system language, then the removal of the preloaded
+	# translations of other languages: a service, in the background after this
+	# setup. Not in a live session: the installed system runs it at its first boot.
+	[[ "${desktop_dm:-none}" != none ]] || return 0
+	[[ -f /lib/systemd/system/armbian-desktop-translations.service ]] || return 0
+	systemctl enable --quiet armbian-desktop-translations.service 2> /dev/null || return 0
+	systemctl start --no-block armbian-desktop-translations.service 2> /dev/null || true
+	return 0
+}
+
+# True when the network is up. Sets PUBLIC_IP, this machine's public IP address.
+# ONLINE_LOOKUPS=no: a default route is enough, nothing is sent. PUBLIC_IP stays empty.
+check_online() {
+	PUBLIC_IP=""
+	if [[ "${ONLINE_LOOKUPS}" == no ]]; then
+		{ ip -4 route show default; ip -6 route show default; } 2> /dev/null | grep -qvE '(^| )(linkdown|unreachable)( |$)'
+		return
+	fi
+	PUBLIC_IP=$(curl --max-time 5 -s https://ipinfo.io/ip)
+	[[ -n "${PUBLIC_IP}" ]]
 }
 
 set_timezone_and_locales() {
 
-	# Grab this machine's public IP address
-	PUBLIC_IP=$(curl --max-time 5 -s https://ipinfo.io/ip)
+	# With ONLINE_LOOKUPS=no there is no location lookup, unless a preset asks for it.
+	[[ "${ONLINE_LOOKUPS}" == no ]] && SET_LANG_BASED_ON_LOCATION="${SET_LANG_BASED_ON_LOCATION:-n}"
+
+	local online=0
+	check_online && online=1
+
+	# Without a connection, wireless can help. Laptops can start with the radio blocked
+	# (rfkill): a soft block goes away here. A hard block (a switch or a key) stays: say so.
+	if [[ ${online} == 0 ]]; then
+		local _r _unblocked=0
+		for _r in /sys/class/rfkill/rfkill*; do
+			[[ "$(cat "${_r}/type" 2> /dev/null)" == wlan ]] || continue
+			if [[ "$(cat "${_r}/hard" 2> /dev/null)" == 1 ]]; then
+				echo -e "Wireless is \x1B[91moff\x1B[0m: turn it on with the switch or key of the device."
+			elif [[ "$(cat "${_r}/soft" 2> /dev/null)" == 1 ]] && echo 0 > "${_r}/soft" 2> /dev/null; then
+				_unblocked=1
+			fi
+		done
+		# the driver needs a moment before it can scan
+		[[ ${_unblocked} == 1 ]] && sleep 2
+	fi
 
 	# Check if we have wireless adaptor
 	WIFI_DEVICE=$(LC_ALL=C iw dev | awk '$1=="Interface"{print $2}' 2> /dev/null)
 
-	if [ -z "$PUBLIC_IP" ]; then
+	if [[ ${online} == 0 ]]; then
 
 		# ask for connecting to wireless if wifi device is found
 		if [[ -n "$WIFI_DEVICE" ]]; then
@@ -279,7 +529,7 @@ set_timezone_and_locales() {
 			echo ""
 			unset response
 			while [[ ! "${response}" =~ ^(Y|y|N|n)$ ]]; do
-				if [ -z $PRESET_CONNECT_WIRELESS ];then
+				if [[ -z $PRESET_CONNECT_WIRELESS && $preset_unattended != 1 ]]; then
 					read -r -p "Connect via wireless? [Y/n] " response
 					response=${response:-Y}
 				else
@@ -295,7 +545,7 @@ set_timezone_and_locales() {
 						scanning=$(( scanning + 1 ))
 						echo -e "\nMultiple wireless adaptors detected. Choose primary:\n"
 						WIFI_DEVICES=($(printf '%s\n' "${WIFI_DEVICE[@]}" | sed 's/^[ \t]*//' | sed 's/"//g' | sed 's/ESSID://' | awk 'BEGIN{FS=OFS=","} {$NF=++count OFS $NF} 1'))
-						for str in ${WIFI_DEVICES[@]}; do echo $str | sed "s/,/ \t /g"; done
+						for str in "${WIFI_DEVICES[@]}"; do echo "$str" | sed "s/,/ \t /g"; done
 						echo ""
 						read -r -p "Enter a number of wireles adaptor: " input
 						if [[ "$input" =~ ^[0-9]{,2}$ && -n "$input" ]] ; then break; fi
@@ -339,7 +589,8 @@ set_timezone_and_locales() {
 						done
 
 						# generate config
-						cat <<- EOF > /etc/netplan/30-wifis-dhcp.yaml
+						local _f="/etc/netplan/30-wifis-dhcp.yaml"
+						if cat <<- EOF > "${_f}.tmp"
 						# Created by Armbian firstlogin script
 						network:
 						  wifis:
@@ -348,13 +599,19 @@ set_timezone_and_locales() {
 						      dhcp6: yes
 						      access-points:
 						        "$SSID":
-						         password: "${password}"
+						         password: |-
+						           ${password}
 						EOF
-						chmod 600 /etc/netplan/30-wifis-dhcp.yaml
+						then
+							atomic_write "${_f}.tmp" "${_f}" 600 || return 1
+						else
+							rm -f "${_f}.tmp"
+							return 1
+						fi
 
 						# apply to netplan
 						systemctl daemon-reload
-						netplan apply --timeout 0 2>/dev/null
+						netplan apply 2>/dev/null
 
 						# wireless link probing
 						pinging=10
@@ -383,8 +640,8 @@ set_timezone_and_locales() {
 						while [[ ${pinging} -gt 1 && -n "${input}" && -n "${password}" && "${WIRELESSLINK}" == *$SSID* ]]; do
 							pinging=$(( pinging - 1 ))
 							printf "\rProbing internet connection ($pinging)"
-							PUBLIC_IP=$(curl --max-time 5 -s https://ipinfo.io/ip)
-							if [[ -n "$PUBLIC_IP" ]]; then
+							if check_online; then
+								online=1
 								broken=0
 								break
 							else
@@ -401,7 +658,7 @@ set_timezone_and_locales() {
 						if [[ ${broken} == 1 ]]; then
 							echo -e "\n\x1B[91mUnable to connect to Access Point\x1B[0m.\n"
 							rm -f /etc/netplan/30-wifis-dhcp.yaml
-							netplan apply --timeout 0 2>/dev/null
+							netplan apply 2>/dev/null
 							systemctl daemon-reload
 						fi
 
@@ -411,32 +668,34 @@ set_timezone_and_locales() {
 		fi
 	fi
 
-	# Grab IP once again if not found
-	sleep 3
-	[[ -z "$PUBLIC_IP" && -n "$WIFI_DEVICE" ]] && PUBLIC_IP=$(curl --max-time 5 -s https://ipinfo.io/ip)
+	# Check once again if offline: a new wireless connection needs a moment.
+	if [[ ${online} == 0 && -n "$WIFI_DEVICE" ]]; then
+		sleep 3
+		check_online && online=1
+	fi
 
-	# Call the geolocation API and capture the output
-	RES=$(
-		curl --max-time 5 -s "http://ipwhois.app/json/${PUBLIC_IP}" |
-			jq '.timezone, .country, .country_code' |
-			while read -r TIMEZONE; do
-				read -r COUNTRY
-				echo "${TIMEZONE},${COUNTRY},${COUNTRYCODE}" | tr --delete '"\n'
-			done
-	)
-
-	TZDATA=$(echo "${RES}" | cut -d"," -f1)
-	CCODE=$(echo "${RES}" | cut -d"," -f3 | xargs)
+	# Geolocation. A failed lookup yields no usable values.
+	# SET_LANG_BASED_ON_LOCATION=n: the answer is not used, so do not ask for it.
+	TZDATA="" CCODE="" GEO_FAILED=0
+	if [[ ! "${SET_LANG_BASED_ON_LOCATION}" =~ ^(N|n)$ ]]; then
+		IFS='|' read -r TZDATA CCODE < <(geolocate)
+		[[ -z "${TZDATA}${CCODE}" ]] && GEO_FAILED=1
+	fi
 
 	unset response
 	while [[ ! "${response}" =~ ^(Y|y|N|n)$ ]]; do
-		if [ -z "${SET_LANG_BASED_ON_LOCATION}" ] && [ -n "${TZDATA}" ];then
-			echo -e "Detected timezone: \x1B[92m$TZDATA\x1B[0m"
+		if [ -z "${SET_LANG_BASED_ON_LOCATION}" ] && [ -n "${TZDATA}${CCODE}" ] && [[ $preset_unattended != 1 ]]; then
+			if [[ -n "${TZDATA}" ]]; then
+				echo -e "Detected timezone: \x1B[92m$TZDATA\x1B[0m"
+			else
+				echo -e "Detected country: \x1B[92m$CCODE\x1B[0m"
+			fi
 			echo ""
 			read -r -p "Set user language based on your location? [Y/n] " response
 			response=${response:-Y}
 		else
-			response=$SET_LANG_BASED_ON_LOCATION
+			# unattended without an answer: take the prompt's default (Y)
+			response=${SET_LANG_BASED_ON_LOCATION:-Y}
 			break
 		fi
 	done
@@ -445,18 +704,33 @@ set_timezone_and_locales() {
 		unset CCODE TZDATA
 	fi
 
-	LOCALES=$(grep territory /usr/share/i18n/locales/* | grep _"$CCODE" | cut -d ":" -f 1 | cut -d "/" -f 6 |
-		xargs -I{} grep {} /usr/share/i18n/SUPPORTED | grep "UTF-8$" | cut -d " " -f 1)
-	# UTF8 is not present everywhere so check again in case it returns empty value
-	[[ -z "$LOCALES" ]] && LOCALES=$(grep territory /usr/share/i18n/locales/* | grep _"$CCODE" | cut -d ":" -f 1 | cut -d "/" -f 6 |
-		xargs -I{} grep {} /usr/share/i18n/SUPPORTED | cut -d " " -f 1)
+	LOCALES=$(find_locales "${CCODE}")
+	# no locale for this country: offer all locales
+	if [[ -z "${LOCALES}" ]]; then
+		CCODE=""
+		LOCALES=$(find_locales "")
+	fi
 	readarray -t options <<< "${LOCALES}"
 
 	if [ -z $PRESET_LOCALE ];then
-		# when having more locales, prompt for choosing one
-		if [[ "${#options[@]}" -gt 1 ]]; then
+		# when having more locales, prompt for choosing one (unattended: the first)
+		if [[ "${#options[@]}" -gt 1 && $preset_unattended == 1 ]]; then
+			# no country code: the search matched all locales, so keep the image locale
+			if [[ -n "${CCODE}" ]]; then
+				LOCALES=${options[0]}
+			else
+				LOCALES=$(sed -n 's/^LANG=//p' /etc/default/locale | tr -d '"')
+				LOCALES=${LOCALES:-C.UTF-8}
+			fi
+		elif [[ "${#options[@]}" -gt 1 ]]; then
 			options+=("Skip generating locales")
-			echo -e "\nAt your location, more locales are possible:\n"
+			if [[ -n "${CCODE}" ]]; then
+				echo -e "\nAt your location, more locales are possible:\n"
+			elif [[ ${GEO_FAILED} == 1 ]]; then
+				echo -e "\nLocation not detected. Choose a locale:\n"
+			else
+				echo -e "\nChoose a locale:\n"
+			fi
 			PS3='Please enter your choice:'
 			select opt in "${options[@]}"; do
 				if [[ " ${options[*]} " == *" ${opt} "* ]]; then
@@ -472,8 +746,9 @@ set_timezone_and_locales() {
 	if [[ "${LOCALES}" != *Skip* ]]; then
 
 		if [ -z $PRESET_TIMEZONE ];then
-			# if TZDATA was not detected, we need to select one
-			if [[ -z ${TZDATA} ]]; then
+			# if TZDATA was not detected, we need to select one (unattended:
+			# keep the image's timezone rather than wait on tzselect)
+			if [[ -z ${TZDATA} && $preset_unattended != 1 ]]; then
 				TZDATA=$(tzselect | tail -1)
 			fi
 			echo ""
@@ -481,59 +756,76 @@ set_timezone_and_locales() {
 			TZDATA=$PRESET_TIMEZONE
 		fi
 
-		timedatectl set-timezone "${TZDATA}"
-		dpkg-reconfigure --frontend=noninteractive tzdata > /dev/null 2>&1
+		if [[ -n ${TZDATA} ]]; then
+			timedatectl set-timezone "${TZDATA}"
+			dpkg-reconfigure --frontend=noninteractive tzdata > /dev/null 2>&1
+		fi
 
-		# change default locales
-		sed -i "s/=.*/=$(echo ${LOCALES} | cut -d" " -f1)/g" /etc/default/locale
+		# change default locales (atomic write). On newer releases /etc/default/locale
+		# is a symlink to /etc/locale.conf, and systemd-tmpfiles restores that symlink
+		# at each boot: write the file it points to.
+		local _f
+		_f=$(readlink -f /etc/default/locale) && [[ -n "${_f}" ]] || return 1
+		if sed "s/=.*/=$(echo ${LOCALES} | cut -d" " -f1)/g" "${_f}" > "${_f}.tmp"; then
+			atomic_write "${_f}.tmp" "${_f}" || return 1
+		else
+			rm -f "${_f}.tmp"
+			return 1
+		fi
 
-		# generate locales
-		sed -i 's/# '"${LOCALES}"'/'"${LOCALES}"'/' /etc/locale.gen
+		# generate locales (atomic write for locale.gen)
+		local _f="/etc/locale.gen"
+		if sed 's/# '"${LOCALES}"'/'"${LOCALES}"'/' "${_f}" > "${_f}.tmp"; then
+			atomic_write "${_f}.tmp" "${_f}" || return 1
+		else
+			rm -f "${_f}.tmp"
+			return 1
+		fi
 		echo -e "Generating locales: \x1B[92m${LOCALES}\x1B[0m"
-		locale-gen "${LOCALES}" > /dev/null 2>&1
+		# In the background: the rest of the setup runs meanwhile. The EXIT trap waits.
+		locale-gen "${LOCALES}" > /dev/null 2>&1 &
+		LOCALE_GEN_PID=$!
+		# /etc/default/locale sets the language for all sessions.
+		install_translations "${LOCALES}"
 
-		# setting detected locales only for user
-		{
-			echo "export LC_ALL=$LOCALES"
-			echo "export LANG=$LOCALES"
-			echo "export LANGUAGE=$LOCALES"
-		} >> /home/"$RealUserName"/.bashrc
-		{
-			echo "export LC_ALL=$LOCALES"
-			echo "export LANG=$LOCALES"
-			echo "export LANGUAGE=$LOCALES"
-		} >> /home/"$RealUserName"/.xsessionrc
-
+	else
+		# The language stays. The preloaded translations of other languages go.
+		install_translations
 	fi
 }
 
-add_profile_sync_settings() {
-	if [[ ! -f /usr/bin/psd ]]; then
+# Download SSH keys from URL $1 to $2.tmp. 0: a valid key. 1: an HTTP error or no key
+# (an error page, an empty answer). 2: no network: the first login must run again.
+download_keys() {
+	local rc=0
+	curl -fsSL --retry 5 --connect-timeout 3 "$1" > "$2.tmp" 2> /dev/null || rc=$?
+	if ((rc == 0)) && ssh-keygen -lf "$2.tmp" > /dev/null 2>&1; then
 		return 0
 	fi
-
-	/usr/bin/psd > /dev/null 2>&1
-	config_file="${HOME}/.config/psd/psd.conf"
-	if [ -f "${config_file}" ]; then
-		# test for overlayfs
-		sed -i 's/#USE_OVERLAYFS=.*/USE_OVERLAYFS="yes"/' "${config_file}"
-		case $(/usr/bin/psd p 2> /dev/null | grep Overlayfs) in
-			*active*)
-				echo -e "\nConfigured profile sync daemon with overlayfs."
-				;;
-			*)
-				echo -e "\nConfigured profile sync daemon."
-				sed -i 's/USE_OVERLAYFS="yes"/#USE_OVERLAYFS="no"/' "${config_file}"
-				;;
-		esac
-	fi
-	systemctl --user enable psd.service > /dev/null 2>&1
-	systemctl --user start psd.service > /dev/null 2>&1
+	rm -f "$2.tmp"
+	case $rc in
+		5 | 6 | 7 | 28 | 35 | 52 | 56) return 2 ;;
+	esac
+	return 1
 }
 
 add_user() {
 	read -r -t 0 _
 	REPEATS=3
+
+	# Power-loss re-run: detect existing regular user, skip username prompt
+	local existing_user
+	# Only the normal user range of /etc/login.defs: packages add system users above it.
+	local uid_min uid_max
+	uid_min=$(awk '$1 == "UID_MIN" {print $2}' /etc/login.defs 2> /dev/null)
+	uid_max=$(awk '$1 == "UID_MAX" {print $2}' /etc/login.defs 2> /dev/null)
+	existing_user=$(awk -F: -v lo="${uid_min:-1000}" -v hi="${uid_max:-60000}" \
+		'$3 >= lo && $3 <= hi {print $1; exit}' /etc/passwd)
+	if [ -n "${existing_user}" ]; then
+		RealUserName="${existing_user}"
+		username="${existing_user}"
+		echo -e "Detected existing user \e[0;92m$RealUserName\x1B[0m from previous setup, reusing."
+	else
 	while [ -f "/root/.not_logged_in_yet" ]; do
 		[[ -z "${PRESET_USER_NAME}" ]] && echo -e "\nPlease provide a username (eg. your first name): \c"
 		if [ -z "$PRESET_USER_NAME" ];then
@@ -541,15 +833,28 @@ add_user() {
 		else
 			username="$PRESET_USER_NAME"
 		fi
-		if ! grep '^[a-zA-Z][a-zA-Z0-9]*$' <<< "$username" > /dev/null; then
+		if ! grep '^[a-zA-Z][a-zA-Z0-9_-]*$' <<< "$username" > /dev/null; then
 			echo -e "\n\x1B[91mError\x1B[0m: illegal characters in username"
 			return
 		fi
 
-		RealUserName="$(echo "$username" | tr '[:upper:]' '[:lower:]' | tr -d -c '[:alnum:]')"
+		RealUserName="$(echo "$username" | tr '[:upper:]' '[:lower:]' | tr -d -c '[:alnum:]_-')"
 		[ -z "$RealUserName" ] && return
-		if ! id "$RealUserName" > /dev/null 2>&1; then break; else echo -e "Username \e[0;31m$RealUserName\x1B[0m already exists on the system."; fi
+		if ! id "$RealUserName" > /dev/null 2>&1; then
+			break
+		elif [ ! -d "/home/$RealUserName" ]; then
+			# Partially created user from a prior interrupted run: break and let
+			# the home-repair branch below recover it. Without this, PRESET_USER_NAME
+			# would loop forever on "already exists".
+			break
+		else
+			echo -e "Username \e[0;31m$RealUserName\x1B[0m already exists on the system."
+		fi
 	done
+	fi
+
+	# Set default user login icon
+	set_user_icon "$RealUserName"
 
 	while [ -f "/root/.not_logged_in_yet" ]; do
 		if [ -z "$PRESET_USER_PASSWORD" ];then
@@ -575,20 +880,49 @@ add_user() {
 					echo -e "\n\e[0;31mWarning:\x1B[0m Weak password, $okay \b!"
 				fi
 			fi
-			if [ -z "$PRESET_DEFAULT_REALNAME" ];then
+			if [[ -z "$PRESET_DEFAULT_REALNAME" && $preset_unattended != 1 ]]; then
 				echo -e ""
 				read -r -e -p "Please provide your real name: " -i "${RealUserName^}" RealName
 			else
-				RealName="$PRESET_DEFAULT_REALNAME"
+				# unattended without a real name: use the prompt's default
+				RealName="${PRESET_DEFAULT_REALNAME:-${RealUserName^}}"
 			fi
 
-			adduser --quiet --disabled-password --home /home/"$RealUserName" --gecos "$RealName" "$RealUserName"
+			# Skip user creation if already exists (power-loss re-run). If the user
+			# exists but home is missing (passwd written, home creation interrupted),
+			# rebuild it from /etc/skel with correct ownership so the user can log in.
+			if ! id "$RealUserName" > /dev/null 2>&1; then
+				# useradd (Essential, from passwd) instead of adduser (optional on
+				# Debian forky+, absent from minimal images). --user-group mirrors
+				# adduser's per-user group; --create-home copies /etc/skel; login shell
+				# comes from SHELL_PATH (set_shell ran first). Password is disabled here
+				# and set right below, same as adduser --disabled-password.
+				useradd --create-home --home-dir /home/"$RealUserName" --shell "$SHELL_PATH" \
+					--comment "$RealName" --user-group "$RealUserName" || return 1
+			elif [ ! -d "/home/$RealUserName" ]; then
+				mkdir -p /home/"$RealUserName" || return 1
+				cp -r /etc/skel/. /home/"$RealUserName"/ 2>/dev/null || return 1
+				chown -R "$RealUserName:$RealUserName" /home/"$RealUserName" || return 1
+				echo -e "Repaired missing home directory for \e[0;92m$RealUserName\x1B[0m."
+			fi
 
 			# download and add SSH key if defined
 			if [[ -n "${PRESET_USER_KEY}" ]]; then
-				mkdir -p /home/"$RealUserName"/.ssh/
-				curl --retry 5 --connect-timeout 3 "${PRESET_USER_KEY}" > /home/"$RealUserName"/.ssh/authorized_keys 2> /dev/null
-				chown -R "$RealUserName":"$RealUserName" /home/"$RealUserName"/.ssh/
+				local _f="/home/$RealUserName/.ssh/authorized_keys"
+				mkdir -p /home/"$RealUserName"/.ssh/ || return 1
+				chown "$RealUserName:$RealUserName" /home/"$RealUserName"/.ssh/ || return 1
+				chmod 700 /home/"$RealUserName"/.ssh/ || return 1
+				# No key in the answer: the account works without the keys. No network: try again.
+				local _rc=0
+				download_keys "${PRESET_USER_KEY}" "${_f}" || _rc=$?
+				if ((_rc == 0)); then
+					atomic_write "${_f}.tmp" "${_f}" 600 "$RealUserName:$RealUserName" || return 1
+				elif ((_rc == 2)); then
+					echo -e "\e[0;31mError:\x1B[0m cannot reach ${PRESET_USER_KEY}."
+					return 1
+				else
+					echo -e "\e[0;31mWarning:\x1B[0m no SSH key at ${PRESET_USER_KEY}. The account has no SSH keys."
+				fi
 			fi
 
 			if [[ -n "$first_input" ]]; then
@@ -599,7 +933,12 @@ add_user() {
 			else
 				passwd -d "$RealUserName" > /dev/null 2>&1
 			fi
-			for additionalgroup in sudo netdev audio video disk tty users games dialout plugdev input bluetooth systemd-journal ssh render; do
+
+			# Hardware and desktop groups: EXTRA_GROUPS in /etc/adduser.conf, the groups adduser gives
+			# every new normal user (set by the BSP). Then the admin groups, for the first user only.
+			# Not docker or disk: each gives root without a password.
+			user_groups=$(sed -n 's/^[[:space:]]*EXTRA_GROUPS[[:space:]]*=[[:space:]]*//p' /etc/adduser.conf 2> /dev/null | tail -n 1 | tr -d "\"'")
+			for additionalgroup in ${user_groups:-audio video plugdev input dialout netdev bluetooth render users games i2c gpio spi} sudo systemd-journal ssh; do
 				usermod -aG "${additionalgroup}" "${RealUserName}" 2> /dev/null
 			done
 
@@ -610,10 +949,25 @@ add_user() {
 			[ -z "$RealName" ] && RealName="$RealUserName"
 			echo -e "\nDear \e[0;92m${RealName}\x1B[0m, your account \e[0;92m${RealUserName}\x1B[0m has been created and is sudo enabled."
 			echo -e "Please use this account for your daily work from now on.\n"
-			rm -f /root/.not_logged_in_yet
+			# .not_logged_in_yet is NOT deleted here - the EXIT trap removes
+			# it once FIRSTLOGIN_SUCCESS=1 is set after all config completes.
 			# set up profile sync daemon on desktop systems
 			if command -v psd > /dev/null 2>&1; then
-				echo -e "${RealUserName} ALL=(ALL) NOPASSWD: /usr/bin/psd-overlay-helper" >> /etc/sudoers
+				# psd 6.x mounts its overlays through psd-overlay-helper as root.
+				# psd 7 and later use fuse-overlayfs, have no helper and need no sudo.
+				# Grant psd-overlay-helper NOPASSWD via a sudoers drop-in (atomic write).
+				# Using /etc/sudoers.d/ avoids touching /etc/sudoers directly: power-loss
+				# recovery is simply "no drop-in" → re-run recreates it, and there is no
+				# need to restore or validate any dist version of /etc/sudoers.
+				if [[ -x /usr/bin/psd-overlay-helper ]]; then
+					local _f="/etc/sudoers.d/armbian-firstlogin-psd"
+					if echo "${RealUserName} ALL=(ALL) NOPASSWD: /usr/bin/psd-overlay-helper" > "${_f}.tmp"; then
+						atomic_write "${_f}.tmp" "${_f}" 440 || return 1
+					else
+						rm -f "${_f}.tmp"
+						return 1
+					fi
+				fi
 				touch /home/"${RealUserName}"/.activate_psd
 				chown "$RealUserName":"$RealUserName" /home/"${RealUserName}"/.activate_psd
 			fi
@@ -622,26 +976,520 @@ add_user() {
 			echo -e "Rejected - \e[0;31mpasswords do not match.\x1B[0m Try again [${REPEATS}]."
 			REPEATS=$((REPEATS - 1))
 		fi
-		[[ "$REPEATS" -eq 0 ]] && logout
+		[[ "$REPEATS" -eq 0 ]] && exit 0
 	done
 
 }
 
-if [[ -f /root/.not_logged_in_yet && -n $(tty) ]]; then
+# Keyboard layout from PRESET_KEYBOARD_LAYOUT and PRESET_KEYBOARD_VARIANT (xkb names).
+# armbian-firstrun-gui sets them. The console and X11 read /etc/default/keyboard.
+set_keyboard() {
+	[[ -n "${PRESET_KEYBOARD_LAYOUT}" ]] || return 0
+	local _f="/etc/default/keyboard"
+	{
+		[[ -f "${_f}" ]] && grep -v -E '^(XKBLAYOUT|XKBVARIANT)=' "${_f}"
+		[[ -f "${_f}" ]] || printf 'XKBMODEL="pc105"\nXKBOPTIONS=""\nBACKSPACE="guess"\n'
+		echo "XKBLAYOUT=\"${PRESET_KEYBOARD_LAYOUT}\""
+		echo "XKBVARIANT=\"${PRESET_KEYBOARD_VARIANT}\""
+	} > "${_f}.tmp" && atomic_write "${_f}.tmp" "${_f}" 644 || return 1
+	echo -e "Keyboard: \x1B[92m${PRESET_KEYBOARD_LAYOUT}${PRESET_KEYBOARD_VARIANT:+ (${PRESET_KEYBOARD_VARIANT})}\x1B[0m"
+	# Console keymap now. Without console-setup it applies after the next boot.
+	# A failure does not stop the first login: the file above applies at the next boot.
+	if command -v setupcon > /dev/null; then
+		setupcon --save -k --force < /dev/null > /dev/null 2>&1 ||
+			echo "Warning: setupcon failed. The console keymap applies after the next boot."
+	fi
+	# X takes the layout from the udev properties of the input devices (keyboard(5)).
+	# The display manager starts later in this run: refresh the properties first.
+	if command -v udevadm > /dev/null; then
+		udevadm trigger --subsystem-match=input --action=change > /dev/null 2>&1 &&
+			udevadm settle --timeout=10 > /dev/null 2>&1
+	fi
+	return 0
+}
+
+# Ask the keyboard layout on a local console only. SSH and serial terminals
+# use the layout of the client computer, so the answer has no effect there.
+# Without setupcon the layout applies after the next boot: the passwords
+# would then be typed with another layout than the next login.
+ask_keyboard() {
+	[[ -z "${PRESET_KEYBOARD_LAYOUT}" && "${preset_unattended}" != 1 ]] || return 0
+	[[ "$(tty)" =~ ^/dev/tty[0-9]+$ ]] || return 0
+	command -v setupcon > /dev/null || return 0
+	local rules=/usr/share/X11/xkb/rules/base.lst current layout variant
+	[[ -r "${rules}" ]] || return 0
+	current=$(. /etc/default/keyboard 2> /dev/null; echo "${XKBLAYOUT:-us}")
+	echo ""
+	while :; do
+		read -r -p "Keyboard layout and variant, ? for a list [${current}]: " layout variant
+		[[ -n "${layout}" ]] || return 0
+		if [[ "${layout}" == "?" ]]; then
+			awk '/^! layout/{f=1; next} /^!/{f=0} f && NF {print $1}' "${rules}" | column | more
+			continue
+		fi
+		awk -v l="${layout}" -v v="${variant}" '
+			/^! layout/{s="l"; next} /^! variant/{s="v"; next} /^!/{s=""}
+			s=="l" && $1==l {lok=1}
+			s=="v" && $1==v && $2==l":" {vok=1}
+			END {exit !(lok && (v=="" || vok))}' "${rules}" && break
+		echo "Unknown layout or variant: ${layout} ${variant}"
+	done
+	PRESET_KEYBOARD_LAYOUT="${layout}"
+	PRESET_KEYBOARD_VARIANT="${variant}"
+}
+
+# GitHub sign-in of armbian-firstrun-gui. PRESET_GIT_HOME holds the SSH key of this
+# device (on the account for signed commits), known_hosts lines for github.com, the
+# login name and the commit email. With the file "push", the key is on the account for
+# push too, and hosts.yml holds the gh login. Without it, the device only signs commits.
+# With id_ed25519_sk (a key on a FIDO2 security key), that key logs in for push in place
+# of the device key: a push needs a touch, then the connection stays open 60 minutes.
+# Git settings that already exist (from dotfiles) stay. A failure does not stop the setup.
+# Git identity of a looked-up account without a GitHub sign-in: PRESET_GIT_EMAIL (the
+# public email, or the noreply address) and the full name. No signing. Settings that
+# exist (from dotfiles) stay.
+set_git_identity() {
+	local user="${RealUserName:-}" email="${PRESET_GIT_EMAIL:-}" home
+	[[ -n $user && -n $email && -z ${PRESET_GIT_HOME:-} ]] || return 0
+	command -v git > /dev/null || return 0
+	home="/home/$user"
+	local key value
+	for key in user.name user.email; do
+		runuser -u "$user" -- env HOME="$home" git config --global --get "$key" > /dev/null && continue
+		[[ $key == user.name ]] && value="${RealName:-$user}" || value="$email"
+		runuser -u "$user" -- env HOME="$home" git config --global "$key" "$value" ||
+			echo "Warning: git $key not set"
+	done
+}
+
+set_git_account() {
+	local src="${PRESET_GIT_HOME:-}" user="${RealUserName:-}"
+	[[ -n $src && -n $user ]] || return 0
+	if [[ $src != /run/armbian-firstrun-gui.git || -L $src || ! -d $src ]]; then
+		echo "Warning: PRESET_GIT_HOME is not the wizard directory, GitHub setup skipped"
+		return 0
+	fi
+	local home="/home/$user" group login email key ok=1 pub=1 push=0 sshcfg=1
+	[[ -e $src/push ]] && push=1
+	# Copy a file of the preset for the user. A temporary name first: a failed copy
+	# leaves no partial file that a new run would keep.
+	_install() {
+		install -m "$1" -o "$user" -g "$group" "$2" "$3.tmp" && mv -f "$3.tmp" "$3" || { rm -f "$3.tmp"; false; }
+	}
+	# Append a line. A file without a final newline gets one first.
+	_append() {
+		{ [[ ! -s $2 || -z $(tail -c 1 "$2") ]] || echo; echo "$1"; } >> "$2"
+	}
+	# Append a line with the permissions of the user: root does not change the owner.
+	_append_user() {
+		runuser -u "$user" -- bash -c '{ [[ ! -s $2 || -z $(tail -c 1 "$2") ]] || echo; echo "$1"; } >> "$2"' _ "$1" "$2"
+	}
+	group=$(id -gn "$user") || return 0
+	login=$(< "$src/login") || ok=0
+	email=$(< "$src/email") || ok=0
+	# Without an email, git gets no identity and no signer entry. The files stay for a new try.
+	[[ -n $email ]] || ok=0
+	echo "GitHub: setting up the account ${login} on this device"
+
+	mkdir -p "$home/.ssh" && chown "$user:$group" "$home/.ssh" && chmod 700 "$home/.ssh" || ok=0
+	# An existing default key stays: the device key then gets its own name, and SSH
+	# uses it for github.com. A new run after a failure finds the same key again.
+	key="$home/.ssh/id_ed25519"
+	if [[ -e $key ]] && ! cmp -s "$key" "$src/id_ed25519"; then
+		key="$home/.ssh/id_ed25519_github"
+		if [[ -e $key ]] && ! cmp -s "$key" "$src/id_ed25519"; then
+			echo "Warning: $key exists, GitHub setup skipped"
+			unset -f _append _append_user _install
+			return 0
+		fi
+	fi
+	# The login key on the security key: its own name when another key has the default one.
+	local skkey="" login_key="$key" extra=""
+	if ((push)) && [[ -f $src/id_ed25519_sk ]]; then
+		skkey="$home/.ssh/id_ed25519_sk"
+		if [[ -e $skkey ]] && ! cmp -s "$skkey" "$src/id_ed25519_sk"; then
+			skkey="$home/.ssh/id_ed25519_sk_github"
+			if [[ -e $skkey ]] && ! cmp -s "$skkey" "$src/id_ed25519_sk"; then
+				echo "Warning: $skkey exists, the security key does not log in for push"
+				skkey=""
+			fi
+		fi
+	fi
+	if [[ -n $skkey ]]; then
+		login_key=$skkey
+		# One touch, then the connection stays open: the next pushes need no touch.
+		extra='\tIdentitiesOnly yes\n\tControlMaster auto\n\tControlPath ~/.ssh/cm-%%C\n\tControlPersist 60m\n'
+		_install 600 "$src/id_ed25519_sk" "$skkey" && _install 644 "$src/id_ed25519_sk.pub" "$skkey.pub" || ok=0 sshcfg=0
+	fi
+	# OpenSSH tries the identities in order: a key from the dotfiles for another account
+	# can log in first. The login key must be the first identity for a push (git@github.com).
+	local first
+	first=$(runuser -u "$user" -- env HOME="$home" ssh -G git@github.com 2> /dev/null | grep -m1 '^identityfile ')
+	first=${first#identityfile }
+	if ((push)) && [[ $first != "$login_key" && $first != "~/.ssh/${login_key##*/}" ]]; then
+		# The block goes first. "Host *" then gives the rest of the file its global scope again.
+		runuser -u "$user" -- bash -c 'old=$(cat "$1" 2> /dev/null) || old=
+			{ printf "Host github.com\n\tIdentityFile %s\n$3" "$2"; [[ -z $old ]] || printf "Host *\n%s\n" "$old"; } > "$1" &&
+			chmod 600 "$1"' _ "$home/.ssh/config" "$login_key" "$extra" || ok=0 sshcfg=0
+	fi
+	# Signing needs both halves of the key.
+	_install 600 "$src/id_ed25519" "$key" || ok=0 pub=0
+	_install 644 "$src/id_ed25519.pub" "$key.pub" || ok=0 pub=0
+	local line
+	while IFS= read -r line; do
+		grep -qxF -- "$line" "$home/.ssh/known_hosts" 2> /dev/null || _append "$line" "$home/.ssh/known_hosts" || ok=0
+	done < "$src/known_hosts" || ok=0
+	[[ -e $home/.ssh/known_hosts ]] && chown "$user:$group" "$home/.ssh/known_hosts"
+
+	# The gh login: gh works at once, also when it is installed later.
+	if [[ -f $src/hosts.yml && ! -e $home/.config/gh/hosts.yml ]]; then
+		mkdir -p "$home/.config/gh" &&
+			_install 600 "$src/hosts.yml" "$home/.config/gh/hosts.yml" &&
+			chown "$user:$group" "$home/.config" "$home/.config/gh" || ok=0
+	fi
+
+	if command -v git > /dev/null; then
+		_git_get() { runuser -u "$user" -- env HOME="$home" git config --global --get "$1"; }
+		# A failed write counts as a failure of the setup.
+		_git_set() {
+			_git_get "$1" > /dev/null && return 0
+			runuser -u "$user" -- env HOME="$home" git config --global "$1" "$2" && return 0
+			ok=0
+			return 1
+		}
+		_git_set user.name "${RealName:-$login}"
+		[[ -z $email ]] || _git_set user.email "$email"
+		# Pushes to GitHub use the key of this device. Clones stay anonymous.
+		((!pub || !push || !sshcfg)) || _git_set url.git@github.com:.pushInsteadOf https://github.com/
+		# Sign with the key of this device, unless the dotfiles chose another signing key
+		# or another format (OpenPGP). The key of this device: a new run completes the setup.
+		local format signing
+		format=$(_git_get gpg.format) || true
+		signing=$(_git_get user.signingkey) || true
+		if ((!pub)); then
+			ok=0
+		elif [[ (-z $signing || $signing == "$key.pub") && (-z $format || $format == ssh) ]]; then
+			# Signing on only when the key settings are written.
+			if _git_set gpg.format ssh && _git_set user.signingkey "$key.pub"; then
+				_git_set commit.gpgSign true
+				_git_set tag.gpgSign true
+			fi
+			# Local check of the signatures: git log --show-signature. Existing entries stay.
+			_git_set gpg.ssh.allowedSignersFile "$home/.ssh/allowed_signers"
+			local signers entry
+			signers=$(_git_get gpg.ssh.allowedSignersFile) || true
+			signers="${signers/#\~/$home}"
+			entry="$email namespaces=\"git\" $(< "$key.pub")"
+			# A relative path is in each repository: it stays as it is.
+			if [[ -n $email && $signers == /* ]] && ! grep -qxF -- "$entry" "$signers" 2> /dev/null; then
+				# A shared file (for example /etc/git/allowed_signers) keeps its owner and mode.
+				if ! _append_user "$entry" "$signers" 2> /dev/null; then
+					echo "Warning: $user cannot write $signers, no signer entry"
+					[[ $signers != "$home/.ssh/allowed_signers" ]] || ok=0
+				fi
+			fi
+		fi
+		unset -f _git_get _git_set
+	else
+		# No git: no identity and no signing. The files stay for a new try.
+		echo "Warning: git is not installed, Git setup skipped"
+		ok=0
+	fi
+	unset -f _append _append_user _install
+	# Keep the files after a failure: nothing is lost before a new try. A reboot clears /run.
+	if ((ok)); then
+		rm -rf "$src"
+	else
+		echo "Warning: GitHub setup incomplete, the files stay in $src"
+	fi
+}
+
+set_user_icon() {
+    local U="$1"
+    local ICON_SRC="/usr/share/armbian/armbian-user-icon.png"
+    local ICON_DST="/var/lib/AccountsService/icons/$U"
+    local META="/var/lib/AccountsService/users/$U"
+
+    # If the icon doesn't exist, do nothing.
+    [ -f "$ICON_SRC" ] || return 0
+
+    mkdir -p /var/lib/AccountsService/icons /var/lib/AccountsService/users
+
+    # Copy icon
+    install -m 0644 "$ICON_SRC" "$ICON_DST"
+
+    # Write AccountsService metadata
+	cat <<- EOF > "$META"
+	[User]
+	Icon=$ICON_DST
+	SystemAccount=false
+	EOF
+    chown root:root "$ICON_DST" "$META"
+    chmod 0644 "$ICON_DST" "$META"
+}
+
+# The language and keyboard of user $1 for the desktop. GNOME (AccountsService)
+# reads them from here. Without them, the first session has the language of the
+# display manager, which started before this setup.
+set_user_language() {
+	local U="$1" lang layout meta
+	[[ -n "$U" ]] && id "$U" > /dev/null 2>&1 || return 0
+	lang=$(sed -n 's/^LANG=//p' "$(readlink -f /etc/default/locale)" 2> /dev/null | tr -d '"' | tail -n 1)
+	[[ -n "$lang" && "$lang" != C* && "$lang" != POSIX ]] || return 0
+	# The first layout of the list, with its variant: "si", "us+intl".
+	layout=$(
+		. /etc/default/keyboard 2> /dev/null
+		l=${XKBLAYOUT%%,*} v=${XKBVARIANT%%,*}
+		[[ -n "$l" ]] && echo "${l}${v:++${v}}"
+	)
+	meta="/var/lib/AccountsService/users/$U"
+	mkdir -p /var/lib/AccountsService/users || return 0
+	# Keep the other [User] keys, including the icon.
+	{
+		echo "[User]"
+		[[ -f "$meta" ]] && awk '/^\[/ { s = $0; next } s == "[User]" && NF && !/^(Language|Languages|FormatsLocale)=/' "$meta"
+		echo "Language=${lang}"
+		# AccountsService uses the first Languages entry as the session locale.
+		echo "Languages=${lang};"
+		echo "FormatsLocale=${lang}"
+		[[ -n "$layout" ]] && printf '\n[InputSource0]\nxkb=%s\n' "$layout"
+	} > "$meta.tmp" && atomic_write "$meta.tmp" "$meta" 644 || return 0
+	# A running daemon keeps the old values: read the file again.
+	systemctl try-restart accounts-daemon.service > /dev/null 2>&1
+	return 0
+}
+
+
+if [[ -f /root/.not_logged_in_yet ]] && tty -s; then
 
 	. /root/.not_logged_in_yet
 
-	# override configuration from URL
-	if [[ -n "${PRESET_CONFIGURATION}" ]]; then
-		curl --retry 5 --connect-timeout 3 "${PRESET_CONFIGURATION}" > /root/.not_logged_in_yet 2> /dev/null
+	# A complete preset has nobody at the console. Resolve a remote preset
+	# before deciding, so a partial preset still waits for its missing input;
+	# an ssh login already has a user.
+	armbian_firstlogin_prepare_preset
+	if [[ -s /run/armbian-firstlogin-preset.conf ]]; then
+		. /run/armbian-firstlogin-preset.conf
+	fi
+	# tty1 with a screen and the text wizard: the setup starts at once, as the graphical
+	# wizard on desktop images. Other consoles (serial) wait for Enter: nobody may watch them.
+	# A credential preset keeps the text wizard off. Then tty1 waits for Enter too: an ssh
+	# login cannot take the plain questions over, and a board without a monitor has a screen.
+	firstlogin_now=0
+	if [[ "$(tty)" == /dev/tty1 ]] && command -v armbian-firstrun-gui > /dev/null &&
+		[[ -z "${PRESET_ROOT_PASSWORD}${PRESET_USER_NAME}${PRESET_USER_PASSWORD}" ]] &&
+		{ compgen -G '/dev/dri/card*' > /dev/null || [[ -e /dev/fb0 ]]; }; then
+		firstlogin_now=1
+	fi
+	if ! armbian_firstlogin_preset_unattended && [[ -z "${SSH_CONNECTION}" && ${firstlogin_now} == 0 ]]; then
+		echo -e "\nPress Enter to start the first login setup on this console."
+		until read -r -t 1 _; do
+			(($? > 128)) || exit 0 # not a timeout: the terminal is gone
+			# done elsewhere: log out instead of leaving a root shell
+			[[ -f /root/.not_logged_in_yet ]] || { kill -HUP "$PPID"; exit 0; }
+		done
 	fi
 
-	do_firstrun_automated_network_configuration
+	# Another console takes the setup over: it reserved the next session. The reservation
+	# ends when its wizard holds the lock, else after 30 s.
+	firstlogin_reserved() {
+		local f=/run/armbian-firstrun-gui.takeover
+		[[ -f $f && "$(< $f)" != "$(tty)" && $(($(date +%s) - $(stat -c %Y $f))) -lt 30 ]]
+	}
 
-	# disable autologin
+	# The text wizard runs on another console. While it asks, the setup can continue here:
+	# the other wizard ends. Else this console waits, and logs out when the setup is done.
+	# Returns when the other console left the setup unfinished.
+	firstlogin_elsewhere() {
+		local pid="" holder="" state="" reply i
+		# A takeover runs: its wizard starts in a moment.
+		for i in $(seq 1 30); do
+			firstlogin_reserved || break
+			sleep 1
+		done
+		[[ -f /run/armbian-firstrun-gui.text-pid ]] && read -r pid holder state < /run/armbian-firstrun-gui.text-pid
+		# During a takeover the reservation names the console.
+		[[ -z "${holder}" && -f /run/armbian-firstrun-gui.takeover ]] && holder=$(< /run/armbian-firstrun-gui.takeover)
+		[[ -z "${holder}" ]] && holder=$(< /run/armbian-firstlogin.lock)
+		# A console login starts with the automatic login line and old text: a clean screen.
+		[[ -z "${SSH_CONNECTION}" ]] && clear
+		echo -e "\nThe first-run setup runs on ${holder:-another console}."
+		if [[ "${state}" == asking ]]; then
+			# The answer can wait long: when the setup ends elsewhere meanwhile, log out.
+			echo -n "Continue it here? [y/N] "
+			reply=""
+			until read -r -t 1 reply; do
+				(($? > 128)) || break # not a timeout: the terminal is gone
+				if [[ ! -f /root/.not_logged_in_yet ]]; then
+					echo
+					[[ -z "${SSH_CONNECTION}" ]] && kill -HUP "$PPID"
+					exit 0
+				fi
+			done
+			# The reservation keeps the other console from starting its wizard again first.
+			[[ "${reply}" == [yY]* ]] && tty > /run/armbian-firstrun-gui.takeover
+			if [[ "${reply}" == [yY]* ]] && kill "${pid}" 2> /dev/null; then
+				for i in $(seq 1 20); do
+					flock -n /run/armbian-firstlogin.lock true && return 0
+					sleep 0.5
+				done
+			fi
+		fi
+		echo "This console logs out when the setup is complete."
+		trap '' INT
+		while [[ -f /root/.not_logged_in_yet ]] && { firstlogin_reserved || ! flock -n /run/armbian-firstlogin.lock true; }; do
+			sleep 1
+		done
+		trap '_firstlogin_cleanup; exit' HUP INT TERM
+		if [[ ! -f /root/.not_logged_in_yet ]]; then
+			[[ -z "${SSH_CONNECTION}" ]] && kill -HUP "$PPID"
+			exit 0
+		fi
+	}
+
+	# The text wizard of armbian-firstrun-gui: the pages of the graphical wizard on this
+	# terminal. It writes the answers as presets and runs this script, which applies them.
+	# One console at a time: the wizard holds the lock for its session. Without the
+	# wizard, or when it stops: the questions below. A preset with any credential keeps
+	# the questions below: the wizard would replace it. The wizard of the service on tty1
+	# that ended without a setup (Ctrl-C) leaves the questions below.
+	if [[ -z "${ARMBIAN_FIRSTLOGIN_LOCKED}" ]] && ! armbian_firstlogin_preset_unattended &&
+		[[ "${TERM:-dumb}" != dumb ]] &&
+		[[ -z "${PRESET_ROOT_PASSWORD}${PRESET_USER_NAME}${PRESET_USER_PASSWORD}" ]] &&
+		[[ ! -e /run/armbian-firstrun-gui.text-left ]] &&
+		command -v armbian-firstrun-gui > /dev/null &&
+		! grep -q 'armbian-firstrun-gui\.service' /proc/self/cgroup 2> /dev/null; then
+		while :; do
+			if firstlogin_reserved || { [[ -f /run/armbian-firstrun-gui.text-pid ]] && ! flock -n /run/armbian-firstlogin.lock true; }; then
+				firstlogin_elsewhere
+			fi
+			# SIGINT must not run the exit trap of this script: the questions below follow.
+			trap ':' INT
+			armbian-firstrun-gui --text
+			wizard_rc=$?
+			trap '_firstlogin_cleanup; exit' HUP INT TERM
+			case ${wizard_rc} in
+				# 3: another console holds the setup. 4: another console took it over.
+				3) [[ -f /run/armbian-firstrun-gui.text-pid ]] && continue ;;
+				4)
+					echo -e "\nThe setup continues on another console."
+					firstlogin_elsewhere
+					continue
+					;;
+			esac
+			break
+		done
+		# No marker: the setup is done, also when the wizard reports a later failure
+		# (for example /root/provisioning.sh). The wizard showed it.
+		if [[ ! -f /root/.not_logged_in_yet ]]; then
+			start_desktop_later
+			# A desktop started: a console login ends. Else the login shows the motd.
+			# The setup links display-manager.service and starts it with --no-block: the
+			# link counts, the unit can still be activating.
+			if [[ -e /etc/systemd/system/display-manager.service ]]; then
+				[[ -z "${SSH_CONNECTION}" ]] && kill -HUP "$PPID"
+				exit 0
+			fi
+			clear
+			run-parts --lsbsysinit /etc/update-motd.d 2> /dev/null
+			exit 0
+		fi
+		. /root/.not_logged_in_yet
+	fi
+
+	# The text wizard runs this script with its answers and holds the lock for it.
+	if [[ "${ARMBIAN_FIRSTLOGIN_LOCKED}" != 1 ]]; then
+		exec 9<> /run/armbian-firstlogin.lock || exit 1
+		# The setup runs on another console: wait for it. A console logs out when it is
+		# done. When the other console leaves it unfinished, the setup continues here.
+		until flock -n 9; do
+			firstlogin_elsewhere
+		done
+		tty > /run/armbian-firstlogin.lock
+	fi
+	firstlogin_tty=$(< /run/armbian-firstlogin.lock)
+	# done elsewhere meanwhile: log a console out, keep an ssh shell
+	if [[ ! -f /root/.not_logged_in_yet ]]; then
+		[[ -z "${SSH_CONNECTION}" ]] && kill -HUP "$PPID"
+		exit 0
+	fi
+
+	# The graphical wizard can ask on the screen while a setup starts here, for
+	# example on a serial console that logged in before the wizard started. This
+	# setup holds the lock, so the wizard does not apply answers now: stop it.
+	# Not in the run of the wizard itself, which is in the cgroup of its service.
+	if ! grep -q 'armbian-firstrun-gui\.service' /proc/self/cgroup 2> /dev/null &&
+		systemctl -q is-active armbian-firstrun-gui.service 2> /dev/null; then
+		echo -e "\nThe setup on the screen stops. The setup continues here."
+		systemctl stop armbian-firstrun-gui.service
+	fi
+
+	. /root/.not_logged_in_yet
+
+	# override configuration from URL; reuse the gadget helper's validated
+	# download when available so both stages evaluate the same configuration.
+	if [[ -n "${PRESET_CONFIGURATION}" ]]; then
+		_f="/root/.not_logged_in_yet"
+		if [[ "${firstlogin_tty#/dev/}" == ttyGS* &&
+			-s /run/armbian-firstlogin-preset.conf && -s /run/armbian-firstlogin-preset.url &&
+			"$(< /run/armbian-firstlogin-preset.url)" == "${PRESET_CONFIGURATION}" ]]; then
+			atomic_write /run/armbian-firstlogin-preset.conf "${_f}" 600 || exit 1
+		elif curl --fail --location --retry 5 --connect-timeout 3 --max-time 60 "${PRESET_CONFIGURATION}" > "${_f}.tmp" 2> /dev/null && bash -n "${_f}.tmp"; then
+			atomic_write "${_f}.tmp" "${_f}" 600 || exit 1
+		else
+			rm -f "${_f}.tmp"
+			exit 1
+		fi
+		. "${_f}"
+	fi
+
+	# A preset (e.g. written by Armbian Imager) drives an unattended run: on a
+	# headless board the autologin console has nobody at it, so any question the
+	# preset doesn't answer would block first login forever. With one, questions
+	# the preset leaves open take their default instead of waiting for input.
+	preset_unattended=0
+	[[ -n "${PRESET_ROOT_PASSWORD}${PRESET_USER_NAME}" ]] && preset_unattended=1
+
+	do_firstrun_automated_network_configuration || exit 1
+
+	# disable autologin (remove both generic and tty-specific paths)
 	rm -f /etc/systemd/system/getty@.service.d/override.conf
+	rm -f /etc/systemd/system/getty@tty1.service.d/override.conf
 	rm -f /etc/systemd/system/serial-getty@.service.d/override.conf
+	rm -f /etc/systemd/system/serial-getty@ttyGS0.service.d/override.conf
 	systemctl daemon-reload
+
+	# daemon-reload only changes future spawns. A gadget getty on another console
+	# may still be blocked in agetty -w with the old --autologin root arguments;
+	# its next CR would bypass login with the marker soon gone. Restart those
+	# gettys, but not this console: its login session belongs to the same running
+	# service even after agetty has exec'ed login. Once this session logs out, its
+	# next agetty uses the reloaded non-autologin configuration.
+	systemctl list-units 'serial-getty@ttyGS*.service' --state=running --no-legend --plain 2>/dev/null |
+		while read -r unit _; do
+			[[ $unit == "serial-getty@${firstlogin_tty#/dev/}.service" ]] && continue || true
+			systemctl try-restart "$unit"
+		done
+
+	# The wizard chose another desktop. Switch before the display manager check below.
+	# The switch needs the space of the resized root filesystem.
+	if [[ -n "${PRESET_DESKTOP}" && -n "${PRESET_DESKTOP_TIER}" ]]; then
+		release_rootfs_resize
+		/usr/lib/armbian/armbian-desktop-switch "${PRESET_DESKTOP}" "${PRESET_DESKTOP_TIER}" "${PRESET_LOCALE}" ||
+			echo "Warning: the desktop switch failed; the installed desktop stays"
+	fi
+
+	# The wizard chose another kernel branch. It starts at the next restart.
+	# No terminal on stdin: the install does not ask for a reboot.
+	if [[ "${PRESET_KERNEL}" =~ ^[a-z0-9]+$ ]]; then
+		echo "Switching the kernel to ${PRESET_KERNEL}."
+		if ! armbian-config --api module_armbian_firmware install "${PRESET_KERNEL}" < /dev/null; then
+			echo "Warning: the kernel switch failed; the installed kernel stays"
+			# The login message (motd) shows the command to switch by hand.
+			mkdir -p /etc/armbian/kernel
+			printf 'KERNEL=%s\n' "${PRESET_KERNEL}" > /etc/armbian/kernel/failed
+		fi
+	fi
 
 	declare desktop_dm="none"
 	declare -i desktop_is_sddm=0 desktop_is_lightdm=0 desktop_is_gdm3=0
@@ -657,6 +1505,14 @@ if [[ -f /root/.not_logged_in_yet && -n $(tty) ]]; then
 		desktop_dm="gdm3"
 		desktop_is_gdm3=1
 	fi
+	# COSMIC login screen on greetd.
+	if [[ -f /usr/lib/systemd/system/cosmic-greeter.service ]]; then
+		desktop_dm="cosmic-greeter"
+	fi
+	# Cutefish login screen.
+	if [[ -f /usr/bin/cutefish-dm ]]; then
+		desktop_dm="cutefish-dm"
+	fi
 
 	echo -e "\nWaiting for system to finish booting ..."
 	systemctl is-system-running --wait > /dev/null
@@ -671,7 +1527,7 @@ if [[ -f /root/.not_logged_in_yet && -n $(tty) ]]; then
 		systemctl is-enabled --quiet NetworkManager &&
 		! systemctl is-enabled --quiet NetworkManager-wait-online
 	then
-		systemctl enable NetworkManager-wait-online
+		systemctl enable --quiet NetworkManager-wait-online
 		# @TODO: determine if there is any value in starting it now
 		echo "Waiting for network startup to complete..."
 		systemctl start NetworkManager-wait-online
@@ -681,7 +1537,7 @@ if [[ -f /root/.not_logged_in_yet && -n $(tty) ]]; then
 		systemctl is-enabled --quiet systemd-networkd &&
 		! systemctl is-enabled --quiet systemd-networkd-wait-online
 	then
-		systemctl enable systemd-networkd-wait-online
+		systemctl enable --quiet systemd-networkd-wait-online
 		# @TODO: determine if there is any value in starting it now
 		echo "Waiting for network startup to complete..."
 		systemctl start systemd-networkd-wait-online
@@ -703,11 +1559,27 @@ if [[ -f /root/.not_logged_in_yet && -n $(tty) ]]; then
 			# Set XFCE scaling factor in skeleton config
 			XFCE_XSETTINGS="/etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml"
 			if [[ -f "$XFCE_XSETTINGS" ]]; then
-				sed -i 's|\(<property name="WindowScalingFactor" type="int" value="\)[^"]*\(">\)|\12\2|' "$XFCE_XSETTINGS"
+				sed -i 's|\(name="WindowScalingFactor" type="int" value="\)[0-9]*"|\12"|' "$XFCE_XSETTINGS"
+			fi
+			# xfwm4 does not scale its theme. Use its 2x theme.
+			XFCE_XFWM4="/etc/skel/.config/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml"
+			if [[ -f "$XFCE_XFWM4" && -d /usr/share/themes/Default-xhdpi/xfwm4 ]]; then
+				sed -i 's|\(name="theme" type="string" value="\)[^"]*"|\1Default-xhdpi"|' "$XFCE_XFWM4"
 			fi
 
-			# Set a larger console font for framebuffer
-			if [[ -f /usr/share/consolefonts/Uni3-TerminusBold32x16.psf.gz ]]; then
+			# Larger console font. console-setup applies /etc/default/console-setup at
+			# each boot: a setfont alone is lost at the reboot and works on this tty only.
+			# With several screens the console uses only the size that all of them show,
+			# for example "U:800x1080p-0" with a small panel next to a monitor.
+			fb_visible_width=$(sed -n '1s/^[^:]*:\([0-9]\{1,\}\)x.*/\1/p' /sys/class/graphics/fb0/modes 2> /dev/null)
+			if [[ "${fb_visible_width:-${fb_virtual_width}}" -le "${HIDPI_THRESHOLD}" ]]; then
+				: # keep the font: the larger one leaves too few columns
+			elif [[ -f /etc/default/console-setup ]] && command -v setupcon > /dev/null &&
+				compgen -G "/usr/share/consolefonts/*-TerminusBold32x16.psf.gz" > /dev/null; then
+				sed -i -e 's/^FONTFACE=.*/FONTFACE="TerminusBold"/' -e 's/^FONTSIZE=.*/FONTSIZE="16x32"/' \
+					/etc/default/console-setup
+				setupcon --force --save -f < /dev/null > /dev/null 2>&1
+			elif [[ -f /usr/share/consolefonts/Uni3-TerminusBold32x16.psf.gz ]]; then
 				setfont /usr/share/consolefonts/Uni3-TerminusBold32x16.psf.gz
 			fi
 		fi
@@ -725,7 +1597,28 @@ if [[ -f /root/.not_logged_in_yet && -n $(tty) ]]; then
 	# Try to get the local IP address (script halts until IP was found or x retries were done)
 	get_local_ip_addr
 
+	if systemctl is-active --quiet armbian-web-config.service; then
+		WEB_SSID="$(cat /etc/hostname)-armbiansetup"
+		echo -e "\n\e[1m\e[96mWeb Configuration Available!\x1B[0m"
+		echo -e "Connect to Wi-Fi SSID: \e[1m\e[92m${WEB_SSID}\x1B[0m"
+		echo -e "Then open \e[1mhttp://10.42.0.1\x1B[0m in your browser"
+		echo -e "Or continue with CLI setup below...\n"
+	fi
+
+	# A password typed here must use the layout of the next console login:
+	# set the keymap first. With preset passwords (the graphical wizard), it
+	# comes after the locales, where the wizard expects the "Keyboard:" line.
+	keyboard_done=0
+	if [[ -z "$PRESET_ROOT_PASSWORD" || -z "$PRESET_USER_PASSWORD" ]]; then
+		ask_keyboard
+		set_keyboard || exit 1
+		keyboard_done=1
+	fi
+
 	[[ -z "$PRESET_ROOT_PASSWORD" ]] && echo "" # empty line
+
+	# extra Enter presses would be read as an empty password
+	while read -r -t 0 _; do read -r _; done
 
 	trap '' 2
 	REPEATS=3
@@ -742,21 +1635,20 @@ if [[ -f /root/.not_logged_in_yet && -n $(tty) ]]; then
 			# download SSH key if defined
 			if [[ -n "${PRESET_ROOT_KEY}" ]]; then
 				mkdir -p /root/.ssh/
-				curl --retry 5 --connect-timeout 3 "${PRESET_ROOT_KEY}" > /root/.ssh/authorized_keys 2> /dev/null
+				_f="/root/.ssh/authorized_keys"
+				# As for PRESET_USER_KEY. No network: the first login runs again at the next login.
+				_rc=0
+				download_keys "${PRESET_ROOT_KEY}" "${_f}" || _rc=$?
+				if ((_rc == 0)); then
+					atomic_write "${_f}.tmp" "${_f}" 600 || exit 1
+				elif ((_rc == 2)); then
+					echo -e "\e[0;31mError:\x1B[0m cannot reach ${PRESET_ROOT_KEY}. Retrying on next login."
+					exit 1
+				else
+					echo -e "\e[0;31mWarning:\x1B[0m no SSH key at ${PRESET_ROOT_KEY}. Root has no new SSH keys."
+				fi
 			fi
 		fi
-
-		# Get current session identifiers
-		current_tty=$(tty | sed 's:/dev/::')  # e.g., "tty1"
-		current_pid=$$
-
-		# Kill ONLY other active root SHELL sessions (not login processes)
-		ps -u root -o pid,tty,comm |
-		  awk -v me="$current_tty" -v mypid="$current_pid" '
-		    NR>1 && $2 != "?" && $2 != me && $1 != mypid && $3 ~ /sh$/ {
-		      print $1
-		    }' |
-		  xargs --no-run-if-empty kill -9
 
 		# enable motd
 		chmod +x /etc/update-motd.d/*
@@ -790,7 +1682,7 @@ if [[ -f /root/.not_logged_in_yet && -n $(tty) ]]; then
 		fi
 		[[ "$REPEATS" -eq 0 ]] && exit
 	done
-	trap - INT TERM EXIT
+	trap - INT
 
 	# display support status
 	if [ "$IMAGE_TYPE" != "nightly" ]; then
@@ -803,42 +1695,192 @@ if [[ -f /root/.not_logged_in_yet && -n $(tty) ]]; then
 		fi
 	else
 
-		echo -e "\e[0;31m\nWARNING!\x1B[0m\n\nYou are using an \e[0;31mautomated build\x1B[0m meant only for developers to provide"
-		echo -e "constructive feedback to improve build system, OS settings or UX.\n"
-
-		echo -e "If this does not apply to you, \e[0;31mSTOP NOW!\x1B[0m  Especially don't use this "
-		echo -e "image for production since things might not work as expected or at "
-		echo -e "all. They may  break anytime with next update."
+		echo -e "\e[0;31m\nDeveloper Preview Build\x1B[0m\n"
+		echo -e "This Armbian image was generated automatically for development and testing purpose."
+		echo -e "It may include unfinished features or unstable components.\n"
+		echo -e "If you are not here to report issues or just test it, \e[0;31mplease do not use this image in production.\x1B[0m"
+		echo -e "Expect things to change — or even break — as improvements are made."
 
 	fi
 
 	# ask user to select shell
 	trap '' 2
-	set_shell
-	trap - INT TERM EXIT
+	set_shell || exit 1
+	trap - INT
 
 	trap check_abort INT
 
-	while [ -f "/root/.not_logged_in_yet" ]; do
+	if [ -f "/root/.not_logged_in_yet" ]; then
 		[[ -z "${PRESET_USER_NAME}" ]] && echo -e "\nCreating a new user account. Press <Ctrl-C> to abort"
 		[[ "${desktop_dm}" != "none" ]] && echo -e "\n\e[0;31mDesktop environment will not be enabled if you abort the new user creation\x1B[0m"
 		add_user
-	done
-	trap - INT TERM EXIT
+		if [[ $? -ne 0 || -z "${RealUserName:-}" ]]; then
+			echo -e "\nUser creation failed. Retrying on next login."
+			exit 1
+		fi
+	fi
+	trap - INT
 
 	# ask user to select automated locales or not
 	trap '' 2
-	set_timezone_and_locales
-	trap - INT TERM EXIT
+	set_timezone_and_locales || exit 1
+	[[ "${keyboard_done}" == 1 ]] || set_keyboard || exit 1
+	set_user_language "${RealUserName}"
+	trap - INT
 
 	if [[ ${USER_SHELL} == zsh ]]; then
 		printf "\nYou selected \e[0;91mZSH\x1B[0m as your default shell. If you want to use it right away, please logout and login! \n\n"
 	fi
 
-	# re-enable passing locale environment via ssh
-	sed -e '/^#AcceptEnv LANG/ s/^#//' -i /etc/ssh/sshd_config
-	# restart sshd daemon
-	systemctl restart ssh.service
+	# Heal host keys torn by power loss during firstrun's regeneration: the
+	# teardown (rm/truncate) can be durable while recreation is lost. -A skips
+	# files that exist, so drop empties first; it is a no-op on intact keys.
+	for _k in /etc/ssh/ssh_host_*_key; do
+		[[ -e "$_k" && ! -s "$_k" ]] || continue
+		if rm -f "$_k" "$_k.pub"; then
+			EMPTY_KEYS=1
+		else
+			echo "WARNING: failed to remove empty host key ${_k}" >&2
+		fi
+	done
+	if [[ -n "${EMPTY_KEYS:-}" ]]; then
+		echo -e "\nRegenerating SSH host keys lost to power failure..."
+	fi
+	ssh-keygen -A > /dev/null 2>&1 && sync
+
+	# re-enable passing locale environment via ssh (atomic write)
+	_f="/etc/ssh/sshd_config"
+	if sed -E '/^[[:blank:]]*#[[:blank:]]*AcceptEnv[[:blank:]]+LANG/ s/^[[:blank:]]*#[[:blank:]]*//' "${_f}" > "${_f}.tmp"; then
+		atomic_write "${_f}.tmp" "${_f}" || exit 1
+	else
+		rm -f "${_f}.tmp"
+		exit 1
+	fi
+	# The SSH keys of the account (PRESET_USER_KEY) open root too, whatever the local
+	# username is. Keys that root has already stay.
+	_k="/home/${RealUserName}/.ssh/authorized_keys"
+	if [[ -n "${PRESET_USER_KEY:-}" && -n "${RealUserName:-}" && -s "${_k}" ]]; then
+		mkdir -p /root/.ssh && chmod 700 /root/.ssh || exit 1
+		_f=/root/.ssh/authorized_keys
+		# A temporary file: a power loss leaves no half line.
+		(
+			# A failed copy or write ends the subshell: the original file stays.
+			if [[ -s "${_f}" ]]; then
+				cat "${_f}" || exit 1
+				# A file without a final newline gets one first.
+				[[ -z "$(tail -c 1 "${_f}")" ]] || echo || exit 1
+			fi
+			while IFS= read -r _line || [[ -n "${_line}" ]]; do
+				[[ -n "${_line}" && "${_line}" != \#* ]] || continue
+				grep -qxF -- "${_line}" "${_f}" 2> /dev/null || echo "${_line}" || exit 1
+			done < "${_k}" || exit 1
+		) > "${_f}.tmp" && atomic_write "${_f}.tmp" "${_f}" 600 || { rm -f "${_f}.tmp"; exit 1; }
+	fi
+	# PRESET_DISABLE_ROOT_SSH_PASSWORD=yes: root logs in over SSH with a key only. Else nothing changes. The
+	# drop-in is read before "PermitRootLogin yes" of the image: sshd uses the first value.
+	if [[ "${PRESET_DISABLE_ROOT_SSH_PASSWORD:-}" == yes ]]; then
+		# Without a key, key-only would close root SSH: an empty or failed key download
+		# gives an empty list. Keys that root had before count too.
+		# Only valid keys without options count: sshd can refuse or limit a key with options.
+		# Only key types that sshd accepts for root count: no certificates, no DSA. An RSA key
+		# works with rsa-sha2-256 or rsa-sha2-512. ssh-keygen gets the key type and the key data only.
+		_n=$({
+			ssh -Q key-plain
+			echo --
+			sshd -T -C user=root,host=localhost,addr=127.0.0.1 | awk '$1 ~ /^pubkeyaccepted(algorithms|keytypes)$/ { gsub(",", "\n", $2); print $2 }'
+			echo --
+			cat /root/.ssh/authorized_keys
+		} 2> /dev/null | awk '
+			$0 == "--" { part++; next }
+			part == 0 { t[$1]; next }
+			part == 1 { a[$1]; if ($1 ~ /^rsa-sha2-(256|512)$/) a["ssh-rsa"]; next }
+			($1 in t) && ($1 in a) && !($2 in t) { print $1, $2 }' | ssh-keygen -lf - 2> /dev/null | wc -l)
+		# "01-": before other drop-ins, for example 50-cloud-init.conf. The first value wins.
+		# A drop-in of an earlier run goes when key-only is not possible: the warnings stay true.
+		_f="/etc/ssh/sshd_config.d/01-armbian-root-ssh.conf"
+		if ((${_n:-0} == 0)); then
+			rm -f "${_f}"
+			echo "Warning: root has no SSH key, root password login over SSH stays"
+		elif command -v sshd > /dev/null && ! sshd -t 2> /dev/null; then
+			rm -f "${_f}"
+			echo "Warning: the sshd configuration has an error, root password login over SSH stays"
+		elif command -v sshd > /dev/null && ! sshd -T -C user=root,host=localhost,addr=127.0.0.1 2> /dev/null |
+			awk '$1 == "authorizedkeysfile" { for (i = 2; i <= NF; i++) if ($i ~ /^(\.ssh|%h\/\.ssh|\/root\/\.ssh)\/authorized_keys$/) f = 1 } END { exit !f }'; then
+			# The keys above are in a file that sshd does not read for root.
+			rm -f "${_f}"
+			echo "Warning: sshd reads the SSH keys of root from another file, root password login over SSH stays"
+		elif command -v sshd > /dev/null && [[ $(sshd -T -C user=root,host=localhost,addr=127.0.0.1 2> /dev/null |
+			awk '$1 == "pubkeyauthentication" { print $2 }') != yes ]]; then
+			# Without key login, key-only would close root SSH.
+			rm -f "${_f}"
+			echo "Warning: sshd does not accept SSH keys for root, root password login over SSH stays"
+		elif command -v sshd > /dev/null && ! sshd -T -C user=root,host=localhost,addr=127.0.0.1 2> /dev/null |
+			awk '$1 == "authenticationmethods" {
+				# "any", or one list without password and keyboard-interactive: a key alone is enough.
+				for (i = 2; i <= NF; i++) {
+					if ($i == "any") f = 1
+					n = split($i, m, ","); k = 1
+					for (j = 1; j <= n; j++) if (m[j] ~ /^(password|keyboard-interactive)/) k = 0
+					if (k) f = 1
+				}
+			} END { exit !f }'; then
+			# AuthenticationMethods needs a password too: key-only would close root SSH.
+			rm -f "${_f}"
+			echo "Warning: sshd needs a password for root (AuthenticationMethods), root password login over SSH stays"
+		elif grep -qE '^[[:blank:]]*Include[[:blank:]]+/etc/ssh/sshd_config\.d/' /etc/ssh/sshd_config; then
+			if printf '%s\n' "# armbian-firstlogin: root logs in over SSH with a key only. Read before sshd_config: this value wins." \
+				"PermitRootLogin prohibit-password" > "${_f}.tmp"; then
+				atomic_write "${_f}.tmp" "${_f}" 644 || exit 1
+			else
+				rm -f "${_f}.tmp"
+				exit 1
+			fi
+			# A configuration that sshd refuses must not stop SSH: the drop-in goes again.
+			if command -v sshd > /dev/null && ! sshd -t 2> /dev/null; then
+				rm -f "${_f}"
+				echo "Warning: sshd does not accept the configuration, root password login over SSH stays"
+			else
+				_root_ssh_key_only=1
+			fi
+		else
+			echo "Warning: sshd_config does not include sshd_config.d, root password login over SSH stays"
+		fi
+	fi
+	# Restart ssh.service; on failure preserve /root/.not_logged_in_yet so
+	# firstlogin reruns for recovery. Unlike reload, restart succeeds on an
+	# inactive unit, so this does not loop on a fresh image.
+	systemctl restart ssh.service || exit 1
+	# The effective value: another setting can still win (a Match block, the user's file).
+	if [[ "${_root_ssh_key_only:-}" == 1 ]] && command -v sshd > /dev/null; then
+		# Root from this host (Match User root), over SSH from the client's address too
+		# (Match Address), and the global value.
+		_value=$({
+			for _a in 127.0.0.1 ${SSH_CONNECTION:+"${SSH_CONNECTION%% *}"}; do
+				sshd -T -C "user=root,host=localhost,addr=${_a}"
+			done
+			sshd -T
+		} 2> /dev/null | awk '$1 == "permitrootlogin" && $2 == "yes" { print; exit }')
+		if [[ -n "${_value}" ]]; then
+			echo "Warning: root password login over SSH is still allowed: another sshd setting wins"
+		fi
+		# A Match Host block depends on the name of the client: sshd -T cannot check it here.
+		if cat /etc/ssh/sshd_config /etc/ssh/sshd_config.d/*.conf 2> /dev/null |
+			grep -qiE '^[[:blank:]]*Match[[:blank:]]+(.*[[:blank:]])?Host([[:blank:]]|=)'; then
+			echo "Warning: a Match Host block in the sshd configuration can allow root password login. Check it."
+		fi
+	fi
+	# All critical configuration is complete. The EXIT trap may now safely
+	# remove the marker; subsequent failures (DM startup, etc.) should not
+	# force a full firstlogin rerun.
+	FIRSTLOGIN_SUCCESS=1
+	release_rootfs_resize
+
+	# Git and GitHub setup last: dotfiles applied before it can bring a .gitconfig.
+	# Settings that exist stay. A failure does not stop the first login.
+	set_git_account
+	set_git_identity
+
+	start_units_on_completed
 
 	# rpardini: hacks per-dm, very much legacy stuff that works by a miracle
 	if [[ "${desktop_dm}" == "lightdm" ]] && [ -n "$RealName" ]; then
@@ -896,9 +1938,25 @@ if [[ -f /root/.not_logged_in_yet && -n $(tty) ]]; then
 		[[ -x $(command -v sway) ]] && sed -i "s/user-session.*/user-session=sway/" /etc/lightdm/lightdm.conf.d/11-armbian.conf
 		[[ -x $(command -v sway) ]] && sed -i "s/user-session.*/user-session=sway/" /etc/lightdm/lightdm.conf.d/22-armbian-autologin.conf
 
-		# select xmonad session
-		[[ -x $(command -v xmonad) ]] && sed -i "s/user-session.*/user-session=xmonad/" /etc/lightdm/lightdm.conf.d/11-armbian.conf
-		[[ -x $(command -v xmonad) ]] && sed -i "s/user-session.*/user-session=xmonad/" /etc/lightdm/lightdm.conf.d/22-armbian-autologin.conf
+		# select labwc session
+		[[ -x $(command -v labwc) ]] && sed -i "s/user-session.*/user-session=labwc/" /etc/lightdm/lightdm.conf.d/11-armbian.conf
+		[[ -x $(command -v labwc) ]] && sed -i "s/user-session.*/user-session=labwc/" /etc/lightdm/lightdm.conf.d/22-armbian-autologin.conf
+
+		# select xmonad session. The xmonad package ships two of them:
+		# xmonad.desktop runs the window manager bare, while
+		# gnome-flashback-xmonad.desktop runs it inside a GNOME Flashback
+		# session and so gets a session dbus, a polkit agent and session
+		# management. Prefer the latter when it can actually start -- its
+		# TryExec is gnome-flashback, which comes from gnome-session-flashback
+		# and is not always installed -- and fall back to the bare session.
+		if [[ -x $(command -v xmonad) ]]; then
+			xmonad_session="xmonad"
+			if [[ -f /usr/share/xsessions/gnome-flashback-xmonad.desktop && -x $(command -v gnome-flashback) ]]; then
+				xmonad_session="gnome-flashback-xmonad"
+			fi
+			sed -i "s/user-session.*/user-session=${xmonad_session}/" /etc/lightdm/lightdm.conf.d/11-armbian.conf
+			sed -i "s/user-session.*/user-session=${xmonad_session}/" /etc/lightdm/lightdm.conf.d/22-armbian-autologin.conf
+		fi
 
 		ln -sf /lib/systemd/system/lightdm.service /etc/systemd/system/display-manager.service
 
@@ -909,15 +1967,14 @@ if [[ -f /root/.not_logged_in_yet && -n $(tty) ]]; then
 		else
 			echo -e "\n\e[1m\e[39mNow starting desktop environment...\x1B[0m\n"
 			sleep 1
-			service lightdm start 2> /dev/null
+			start_desktop lightdm
 			if [ -f /root/.desktop_autologin ]; then
 				rm /root/.desktop_autologin
 			else
 				systemctl -q enable armbian-disable-autologin.timer
-				systemctl start armbian-disable-autologin.timer
+				start_desktop armbian-disable-autologin.timer
 			fi
-			# logout if logged at console
-			who -la | grep root | grep -q tty1 && exit 1
+			logout_console
 		fi
 
 	elif [[ "${desktop_dm}" == "gdm3" ]] && [ -n "$RealName" ]; then
@@ -938,48 +1995,116 @@ if [[ -f /root/.not_logged_in_yet && -n $(tty) ]]; then
 		else
 			echo -e "\n\e[1m\e[39mNow starting desktop environment...\x1B[0m\n"
 			sleep 1
-			service gdm3 start 2> /dev/null
+			start_desktop gdm3
 			if [ -f /root/.desktop_autologin ]; then
 				rm /root/.desktop_autologin
 			else
-				(
-					sleep 20
-					sed -i "s/AutomaticLoginEnable.*/AutomaticLoginEnable = false/" /etc/gdm3/custom.conf
-				) &
+				systemctl -q enable armbian-disable-autologin.timer
+				start_desktop armbian-disable-autologin.timer
 			fi
-			# logout if logged at console
-			who -la | grep root | grep -q tty1 && exit 1
+			logout_console
 		fi
 	elif [[ "${desktop_dm}" == "sddm" ]] && [ -n "$RealName" ]; then
 
 		# create default sddm config
 		mkdir -p /etc/sddm.conf.d
-		cat <<- EOF > /etc/sddm.conf.d/armbian.conf
-			[Theme]
-			Current=breeze
-			[General]
-			InputMethod=none
-		EOF
+
+		if [ ! -e "/etc/sddm.conf.d/armbian.conf" ]; then
+			cat <<- EOF > /etc/sddm.conf.d/armbian.conf
+				[Theme]
+				Current=breeze
+				[General]
+				InputMethod=none
+			EOF
+		fi
+
+		# SDDM autologin needs a session. Themes without a user list (Omarchy)
+		# log in as the last user, so set it too. Prefer omarchy.desktop.
+		sddm_session=""
+		for s in /usr/share/wayland-sessions/omarchy.desktop /usr/share/wayland-sessions/*.desktop /usr/share/xsessions/*.desktop; do
+			if [[ -f "$s" ]]; then
+				sddm_session=$(basename "$s")
+				break
+			fi
+		done
+		if [[ ! -s /var/lib/sddm/state.conf ]]; then
+			mkdir -p /var/lib/sddm
+			printf '[Last]\nUser=%s\nSession=%s\n' "$RealUserName" "$sddm_session" > /var/lib/sddm/state.conf
+			chown sddm:sddm /var/lib/sddm/state.conf 2>/dev/null
+		fi
 
 		# 1st run goes without login
 		cat <<- EOF > /etc/sddm.conf.d/autologin.conf
 			[Autologin]
 			User=$RealUserName
+			Session=$sddm_session
 		EOF
 		echo -e "\n\e[1m\e[39mNow starting desktop environment via ${desktop_dm}...\x1B[0m\n"
-		systemctl enable --now sddm 2> /dev/null
+		systemctl enable sddm 2>/dev/null
+		start_desktop sddm
 
 		if [ -f /root/.desktop_autologin ]; then
-				rm /root/.desktop_autologin
+			rm /root/.desktop_autologin
 		else
+			# Start it now: sddm would log in again at the next boot.
 			systemctl -q enable armbian-disable-autologin.timer
+			start_desktop armbian-disable-autologin.timer
 		fi
-		# logout if logged at console
-		who -la | grep root | grep -q tty1 && exit 1
+		logout_console
+
+	elif [[ "${desktop_dm}" == "cosmic-greeter" ]] && [ -n "$RealName" ]; then
+
+		# 1st run goes without login. greetd runs [initial_session] once per boot.
+		# The package config stays unchanged: a drop-in points greetd to a copy.
+		{
+			cat /etc/greetd/cosmic-greeter.toml
+			printf '\n[initial_session]\ncommand = "start-cosmic"\nuser = "%s"\n' "$RealUserName"
+		} > /etc/greetd/armbian-autologin.toml
+		mkdir -p /etc/systemd/system/cosmic-greeter.service.d
+		cat <<- EOF > /etc/systemd/system/cosmic-greeter.service.d/armbian-autologin.conf
+			[Service]
+			ExecStart=
+			ExecStart=greetd --config /etc/greetd/armbian-autologin.toml
+		EOF
+		ln -sf /usr/lib/systemd/system/cosmic-greeter.service /etc/systemd/system/display-manager.service
+		systemctl daemon-reload
+
+		echo -e "\n\e[1m\e[39mNow starting desktop environment via ${desktop_dm}...\x1B[0m\n"
+		start_desktop cosmic-greeter
+
+		if [ -f /root/.desktop_autologin ]; then
+			rm /root/.desktop_autologin
+		else
+			# Start it now: greetd would log in again at the next boot.
+			systemctl -q enable armbian-disable-autologin.timer
+			start_desktop armbian-disable-autologin.timer
+		fi
+		logout_console
+
+	elif [[ "${desktop_dm}" == "cutefish-dm" ]] && [ -n "$RealName" ]; then
+
+		# 1st run goes without login. The package does not ship this file.
+		printf '[Autologin]\nUser=%s\nSession=cutefish-wayland\n' "$RealUserName" > /etc/cutefish-dm.conf
+		# The package leaves the service disabled. --force takes the
+		# display-manager.service alias from a different display manager.
+		systemctl enable --force cutefish-dm 2>/dev/null
+
+		echo -e "\n\e[1m\e[39mNow starting desktop environment via ${desktop_dm}...\x1B[0m\n"
+		start_desktop cutefish-dm
+
+		if [ -f /root/.desktop_autologin ]; then
+			rm /root/.desktop_autologin
+		else
+			# Start it now: cutefish-dm would log in again at the next boot.
+			systemctl -q enable armbian-disable-autologin.timer
+			start_desktop armbian-disable-autologin.timer
+		fi
+		logout_console
 
 	else
 		# no display manager detected -> clear screen and show motd
 		clear
+		run-parts --lsbsysinit /etc/cron.daily
 		run-parts --lsbsysinit /etc/update-motd.d
 
 		# Display reboot recommendation if necessary
@@ -995,3 +2120,5 @@ fi
 if [[ -f /root/provisioning.sh ]]; then
 	. /root/provisioning.sh
 fi
+
+# Marker cleanup is handled by _firstlogin_cleanup EXIT trap.

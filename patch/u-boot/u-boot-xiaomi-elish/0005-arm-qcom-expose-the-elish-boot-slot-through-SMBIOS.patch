@@ -1,0 +1,37 @@
+Subject: [PATCH] arm: qcom: read the Elish boot slot from ABL
+
+Reject duplicate keys. Use slot_suffix only if both Android keys are absent.
+
+diff --git a/arch/arm/mach-snapdragon/board.c b/arch/arm/mach-snapdragon/board.c
+--- a/arch/arm/mach-snapdragon/board.c
++++ b/arch/arm/mach-snapdragon/board.c
+@@ -261,8 +261,11 @@ int board_fdt_blob_setup(void **fdtp)
+ 		ret = 0;
+ 	}
+ 
+-	if (!fdt_node_check_compatible(*fdtp, 0, "xiaomi,elish"))
++	if (!fdt_node_check_compatible(*fdtp, 0, "xiaomi,elish")) {
+ 		qcom_elish_panel = qcom_elish_detect_panel(external_valid ? external_fdt : NULL);
++		if (external_valid)
++			qcom_save_slot(external_fdt, QCOM_SLOT_ANDROID_FIRST);
++	}
+ 
+ 	qcom_psci_fixup(*fdtp);
+ 
+@@ -580,6 +583,7 @@ int board_late_init(void)
+ 	configure_env();
+ 	if (!fdt_node_check_compatible(gd->fdt_blob, 0, "xiaomi,elish")) {
+ 		const char *panel = "unknown";
++		const char *slot = qcom_get_slot_suffix();
+ 
+ 		if (qcom_elish_panel != QCOM_ELISH_PANEL_UNKNOWN) {
+ 			panel = qcom_elish_panel == QCOM_ELISH_PANEL_BOE ? "BOE" : "CSOT";
+@@ -587,6 +591,8 @@ int board_late_init(void)
+ 				"qcom/sm8250-xiaomi-elish-boe.dtb" :
+ 				"qcom/sm8250-xiaomi-elish-csot.dtb");
+ 		}
++		printf("ELISH slot: source=ABL-bootargs; detected=%s\n",
++		       slot ? slot : "unknown");
+ 		printf("ELISH panel: source=ABL-bootargs; detected=%s%s\n", panel,
+ 		       qcom_elish_panel == QCOM_ELISH_PANEL_UNKNOWN ? "; keeping image DT" : "");
+ 	}

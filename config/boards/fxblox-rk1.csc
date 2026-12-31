@@ -1,13 +1,12 @@
-# Rockchip RK3588 SoC octa core 8-32GB SoC eMMC USB-C DP NvME SATA M2
+# Rockchip RK3588 octa core 8-32GB SoC eMMC USB-C DP NvME SATA M2
 BOARD_NAME="FxBlox RK1"
+BOARD_VENDOR="rockchip"
 BOARDFAMILY="rockchip-rk3588"
 BOARD_MAINTAINER="mahdichi"
+INTRODUCED="2022"
 BOOTCONFIG="fxblox-rk1-rk3588_defconfig"
-BOOT_SOC="rk3588"
 KERNEL_TARGET="vendor"
 KERNEL_TEST_TARGET="vendor"
-FULL_DESKTOP="yes"
-BOOT_LOGO="desktop"
 BOOT_FDT_FILE="rockchip/rk3588-fxblox-rk1.dtb"
 BOOT_SCENARIO="spl-blobs"
 BOOT_SUPPORT_SPI="yes"

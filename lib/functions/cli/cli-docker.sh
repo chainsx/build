@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-2.0
 #
-# Copyright (c) 2013-2023 Igor Pecovnik, igor@armbian.com
+# Copyright (c) 2013-2026 Igor Pecovnik, igor@armbian.com
 #
 # This file is a part of the Armbian Build Framework
 # https://github.com/armbian/build/
@@ -17,7 +17,7 @@ function cli_docker_pre_run() {
 		shell)
 			# inside-function-function: a dynamic hook, only triggered if this CLI runs.
 			function add_host_dependencies__ssh_client_for_docker_shell_over_ssh() {
-				declare -g EXTRA_BUILD_DEPS="${EXTRA_BUILD_DEPS} openssh-client"
+				EXTRA_BUILD_DEPS+=("openssh-client")
 			}
 			declare -g DOCKER_PASS_SSH_AGENT="yes" # Pass SSH agent to docker
 			;;
@@ -48,6 +48,12 @@ function cli_docker_run() {
 
 	LOG_SECTION="docker_cli_prepare" do_with_logging docker_cli_prepare
 
+	# Ensure Docker auto-pull cronjob is installed (controlled by ARMBIAN_DOCKER_AUTO_PULL flag)
+	# Only run this when not generating Dockerfile only
+	if [[ "${DOCKERFILE_GENERATE_ONLY}" != "yes" ]]; then
+		docker_ensure_auto_pull_cronjob
+	fi
+
 	# @TODO: and can be very well said that in CI, we always want FAST_DOCKER=yes, unless we're building the Docker image itself.
 	if [[ "${FAST_DOCKER:-"no"}" != "yes" ]]; then # "no, I want *slow* docker" -- no one, ever
 		LOG_SECTION="docker_cli_prepare_dockerfile" do_with_logging docker_cli_prepare_dockerfile
@@ -67,6 +73,14 @@ function cli_docker_run() {
 	ARMBIAN_CLI_RELAUNCH_PARAMS+=(["SKIP_LOG_ARCHIVE"]="yes")                     # launched docker instance will not cleanup logs.
 	if [[ -n "${DOCKER_NICE:-}" ]]; then
 		ARMBIAN_CLI_RELAUNCH_PARAMS+=(["DOCKER_NICE"]="${DOCKER_NICE}") # propagated `nice` value
+	fi
+
+	# Wherever USERPATCHES_PATH is on the host, it is bind-mounted at the default location inside the container.
+	# Don't pass the host's path down as a param; it does not exist in there, and the default is the right one.
+	# Do tell the container what it was, though, so its logs and "Repeat Build Options" are still complete.
+	unset "ARMBIAN_CLI_RELAUNCH_PARAMS[USERPATCHES_PATH]"
+	if [[ "${USERPATCHES_PATH}" != "${SRC}/userpatches" ]]; then
+		ARMBIAN_CLI_RELAUNCH_ENVS+=(["ARMBIAN_HOST_USERPATCHES_PATH"]="${USERPATCHES_PATH}")
 	fi
 
 	# Produce the re-launch params.

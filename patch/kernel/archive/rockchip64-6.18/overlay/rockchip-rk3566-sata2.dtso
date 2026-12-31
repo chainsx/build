@@ -1,0 +1,6 @@
+/dts-v1/;
+/plugin/;
+
+&sata2 {
+	status = "okay";
+};

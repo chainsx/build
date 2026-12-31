@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-2.0
 #
-# Copyright (c) 2013-2023 Igor Pecovnik, igor@armbian.com
+# Copyright (c) 2013-2026 Igor Pecovnik, igor@armbian.com
 #
 # This file is a part of the Armbian Build Framework
 # https://github.com/armbian/build/
@@ -17,7 +17,7 @@ function artifact_armbian-zsh_prepare_version() {
 	artifact_version_reason="undetermined" # outer scope
 
 	declare -g ARMBIAN_ZSH_SOURCE="${ARMBIAN_ZSH_SOURCE:-"https://github.com/ohmyzsh/ohmyzsh"}"
-	declare -g ARMBIAN_ZSH_BRANCH="commit:bfeeda1491b5366aa5798a86cf6f3621536b171c" # 2023-05-21, update this once in a while
+	declare -g ARMBIAN_ZSH_BRANCH="commit:4b657407c98bbc8830ae66c2ac7ff3d737c55a83" # 2026-08-29, update this once in a while
 
 	debug_var ARMBIAN_ZSH_SOURCE
 	debug_var ARMBIAN_ZSH_BRANCH
@@ -37,7 +37,8 @@ function artifact_armbian-zsh_prepare_version() {
 
 	# get the hashes of the lib/ bash sources involved...
 	declare hash_files="undetermined"
-	calculate_hash_for_bash_deb_artifact "compilation/packages/armbian-zsh-deb.sh"
+	# The skel .zshrc gets a copy of .bash_aliases: rebuild when it changes.
+	calculate_hash_for_bash_deb_artifact "compilation/packages/armbian-zsh-deb.sh" "${SRC}/packages/bsp/common/etc/skel/.bash_aliases"
 	declare bash_hash="${hash_files}"
 	declare bash_hash_short="${bash_hash:0:${short_hash_size}}"
 
@@ -77,7 +78,7 @@ function artifact_armbian-zsh_cli_adapter_config_prep() {
 }
 
 function artifact_armbian-zsh_get_default_oci_target() {
-	artifact_oci_target_base="${GHCR_SOURCE}/armbian/os/"
+	artifact_oci_target_base="${OCI_SERVER}/${OCI_PATH}/"
 }
 
 function artifact_armbian-zsh_is_available_in_local_cache() {

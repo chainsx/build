@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-2.0
 #
-# Copyright (c) 2013-2023 Igor Pecovnik, igor@armbian.com
+# Copyright (c) 2013-2026 Igor Pecovnik, igor@armbian.com
 #
 # This file is a part of the Armbian Build Framework
 # https://github.com/armbian/build/
@@ -101,12 +101,12 @@ function kernel_drivers_prepare_harness() {
 
 	declare -a all_drivers=(
 		driver_generic_bring_back_ipx
+		driver_wifi_injection
 		driver_mt7921u_add_pids
 		driver_rtl8152_rtl8153
-		driver_rtl8189ES
-		driver_rtl8189FS
-		driver_rtl8192EU
+		driver_rtl8189ES_rtl8189FS_rtl8192EU
 		driver_rtl8811_rtl8812_rtl8814_rtl8821
+		driver_rtl8812EU_rtl8822EU
 		driver_xradio_xr819
 		driver_rtl8811CU_rtl8821C
 		driver_rtl8188EU_rtl8188ETV
@@ -118,6 +118,8 @@ function kernel_drivers_prepare_harness() {
 		driver_rtl8723DS
 		driver_rtl8723DU
 		driver_uwe5622
+		driver_swt6621s
+		driver_aic8800
 		driver_rtl8723cs
 	)
 
@@ -170,6 +172,20 @@ function kernel_drivers_prepare_harness() {
 	else
 		exit_with_error "Applying drivers didn't produce changes."
 	fi
+}
+
+# Drivers call this instead of 'rm -rf <dir>' before copying in their sources. It removes the sources (tracked or
+# untracked) but keeps the git-ignored build products (*.o, .*.cmd, ...): the harness runs in the kernel build worktree,
+# and an 'rm -rf' made kbuild recompile all injected drivers from scratch on every drivers patch cache miss.
+# kbuild still rebuilds whatever's source actually changed.
+function kernel_drivers_rm_sources() {
+	declare dir="${1:?}"
+	[[ -d "${dir}" ]] || return 0
+	(
+		cd "${dir}" || exit 1
+		git ls-files -z --cached --others --exclude-standard -- . | xargs -0 --no-run-if-empty rm -f
+	) || exit_with_error "Failed to remove driver sources in ${dir}"
+	find "${dir}" -depth -type d -empty -delete
 }
 
 function export_changes_as_patch_via_git_format_patch() {

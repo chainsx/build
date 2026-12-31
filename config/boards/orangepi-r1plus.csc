@@ -1,15 +1,20 @@
 # Rockchip RK3328 quad core 1GB 2 x GBE USB2 SPI
-BOARD_NAME="Orange Pi R1 Plus"
+BOARD_NAME="Orange Pi R1+"
+BOARD_VENDOR="xunlong"
 BOARDFAMILY="rockchip64"
 BOARD_MAINTAINER=""
-BOOTCONFIG="orangepi_r1_plus_rk3328_defconfig"
+INTRODUCED="2020"
+BOOTCONFIG="orangepi-r1-plus-rk3328_defconfig"
+BOOTBRANCH_BOARD="tag:v2026.04"
+BOOTPATCHDIR="v2026.04"
+BOOT_SCENARIO="binman-atf-mainline"
 KERNEL_TARGET="current,edge"
 KERNEL_TEST_TARGET="current"
 DEFAULT_CONSOLE="serial"
 MODULES="g_serial"
 MODULES_BLACKLIST="rockchipdrm analogix_dp dw_mipi_dsi dw_hdmi gpu_sched lima hantro_vpu"
 SERIALCON="ttyS2:1500000,ttyGS0"
-HAS_VIDEO_OUTPUT="no"
+DESKTOP_SUPPORT="no"
 BOOT_FDT_FILE="rockchip/rk3328-orangepi-r1-plus.dtb"
 
 function post_family_tweaks__opi-r1plus_rename_USB_LAN() {

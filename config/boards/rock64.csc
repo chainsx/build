@@ -1,0 +1,13 @@
+# Rockchip RK3328 quad core 1GB-4GB GBE eMMC USB3 SPI
+BOARD_NAME="Rock 64"
+BOARD_VENDOR="pine64"
+BOARDFAMILY="rockchip64"
+BOARD_MAINTAINER=""
+INTRODUCED="2017"
+BOOTCONFIG="rock64-rk3328_defconfig"
+BOOTBRANCH_BOARD="tag:v2026.10"
+BOOTPATCHDIR="v2026.10 storage-64bit-lba"
+KERNEL_TARGET="current,edge"
+KERNEL_TEST_TARGET="current"
+BOOT_SCENARIO="binman-atf-mainline"
+enable_extension "uboot-btrfs"

@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-2.0
 #
-# Copyright (c) 2013-2023 Igor Pecovnik, igor@armbian.com
+# Copyright (c) 2013-2026 Igor Pecovnik, igor@armbian.com
 #
 # This file is a part of the Armbian Build Framework
 # https://github.com/armbian/build/
@@ -10,15 +10,11 @@
 function obtain_and_check_host_release_and_arch() {
 
 	obtain_hostrelease_only
-
-	# obtain the host arch, from dpkg
-	declare -g HOSTARCH
-	HOSTARCH="$(dpkg --print-architecture)"
-	display_alert "Build host architecture" "${HOSTARCH:-(unknown)}" "info"
+	obtain_hostarch_only
 
 	case "${HOSTARCH}" in
-		amd64 | arm64) ;; # officially supported
-		armhf | riscv64 | loong64)  # experimental
+		amd64 | arm64) ;;          # officially supported
+		armhf | riscv64 | loong64) # experimental
 			display_alert "EXPERIMENTAL build host support" "${HOSTARCH}" "wrn"
 			;;
 		*)
@@ -28,12 +24,12 @@ function obtain_and_check_host_release_and_arch() {
 			;;
 	esac
 
-	# Ubuntu Jammy x86_64 or arm64 is the only fully supported host OS release
+	# Debian Trixie x86_64 or arm64 is the only fully supported host OS release
 	# Using Docker/VirtualBox is the only supported way to run the build script on other Linux distributions
 	#
 	# NO_HOST_RELEASE_CHECK overrides the check for a supported host system
 	# Disable host OS check at your own risk. Any issues reported with unsupported releases will be closed without discussion
-	if [[ -z $HOSTRELEASE || "bookworm trixie sid jammy kinetic lunar vanessa vera victoria virginia wilma mantic noble" != *"$HOSTRELEASE"* ]]; then
+	if [[ -z $HOSTRELEASE || "trixie forky sid resolute" != *"$HOSTRELEASE"* ]]; then
 		if [[ $NO_HOST_RELEASE_CHECK == yes ]]; then
 			display_alert "You are running on an unsupported system" "${HOSTRELEASE:-(unknown)}" "wrn"
 			display_alert "Do not report any errors, warnings or other issues encountered beyond this point" "" "wrn"
@@ -41,6 +37,13 @@ function obtain_and_check_host_release_and_arch() {
 			exit_with_error "Unsupported build system: '${HOSTRELEASE:-(unknown)}'"
 		fi
 	fi
+}
+
+function obtain_hostarch_only() {
+	# obtain the host arch, from dpkg
+	declare -g HOSTARCH
+	HOSTARCH="$(dpkg --print-architecture)"
+	display_alert "Build host architecture" "${HOSTARCH:-(unknown)}" "info"
 }
 
 function obtain_hostrelease_only() {

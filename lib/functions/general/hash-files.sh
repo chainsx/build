@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-2.0
 #
-# Copyright (c) 2013-2023 Igor Pecovnik, igor@armbian.com
+# Copyright (c) 2013-2026 Igor Pecovnik, igor@armbian.com
 #
 # This file is a part of the Armbian Build Framework
 # https://github.com/armbian/build/
@@ -51,9 +51,20 @@ function calculate_hash_for_files() {
 	# relativize the files to SRC
 	declare -a files_to_hash=("$@")
 	declare -a files_to_hash_relativized=()
+	declare -A userpatches_real_files=() # name-to-hash-under => real file; only for files in a non-default USERPATCHES_PATH
 	for file in "${files_to_hash[@]}"; do
+		# Files in a custom USERPATCHES_PATH are hashed under the name they would have in the default location. That way the
+		# hash does not depend on where that directory is, and matches what a Docker build (which bind-mounts it there) gets.
+		declare real_file=""
+		if [[ -n "${USERPATCHES_PATH:-}" && "${USERPATCHES_PATH}" != "${SRC}/userpatches" && "${file}" == "${USERPATCHES_PATH}/"* ]]; then
+			real_file="${file}"
+			file="${SRC}/userpatches/${file#"${USERPATCHES_PATH}/"}"
+		fi
 		# remove the SRC/ from the file name
 		file="${file#${SRC}/}"
+		if [[ -n "${real_file}" ]]; then
+			userpatches_real_files["${file}"]="${real_file}" # keyed by the very name it is sorted and hashed under
+		fi
 		files_to_hash_relativized+=("${file}")
 	done
 
@@ -71,9 +82,25 @@ function calculate_hash_for_files() {
 	fi
 
 	declare full_hash
-	full_hash="$(cd "${SRC}" && sha256sum "${files_to_hash_sorted[@]}")"
-	hash_files="$(echo "${full_hash}" | sha256sum | cut -d' ' -f1)" # hash of hashes
-	hash_files="${hash_files:0:16}"                                 # shorten it to 16 characters
+	if [[ ${#userpatches_real_files[@]} -eq 0 ]]; then
+		full_hash="$(cd "${SRC}" && sha256sum "${files_to_hash_sorted[@]}")"
+	else
+		# Same, but some files are not where their name says: hash the real ones, in the sorted order, then swap their directory
+		# for the default one in sha256sum's output. The rest of each line is kept, as sha256sum escapes unusual file names.
+		declare one full_hash_real_files line
+		declare -a files_to_hash_real=()
+		for one in "${files_to_hash_sorted[@]}"; do
+			files_to_hash_real+=("${userpatches_real_files["${one}"]:-"${one}"}")
+		done
+		full_hash_real_files="$(cd "${SRC}" && sha256sum "${files_to_hash_real[@]}")"
+		full_hash=""
+		while IFS= read -r line; do
+			full_hash+="${line/"  ${USERPATCHES_PATH}/"/"  userpatches/"}"$'\n'
+		done <<< "${full_hash_real_files}"
+		full_hash="${full_hash%$'\n'}"
+	fi
+	hash_files="$(sha256sum <<< "${full_hash}" | cut -d' ' -f1)" # hash of hashes
+	hash_files="${hash_files:0:16}"                              # shorten it to 16 characters
 
 	if [[ "${SHOW_DEBUG}" == "yes" ]]; then
 		display_alert "Hash for files:" "$hash_files" "debug"
@@ -95,7 +122,7 @@ function calculate_hash_for_function_bodies() {
 	if [[ ${#function_bodies[@]} -eq 0 ]]; then
 		hash_functions="0000000000000000"
 	else
-		hash_functions="$(echo "${function_bodies[@]}" | sha256sum | cut -d' ' -f1)"
+		hash_functions="$(sha256sum <<< "${function_bodies[*]}" | cut -d' ' -f1)"
 	fi
 	return 0
 }
@@ -113,7 +140,7 @@ function calculate_hash_for_variables() {
 		all_values="${all_values//${SRC}/}" # remove all occurences of ${SRC} from all_values
 	fi
 
-	hash_variables="$(echo "${all_values}" | sha256sum | cut -d' ' -f1)" # outer scope
+	hash_variables="$(sha256sum <<< "${all_values}" | cut -d' ' -f1)" # outer scope
 	display_alert "calculate_hash_for_variables all_values_pre_normalize" "${all_values_pre_normalize}" "debug"
 	if [[ "${do_normalize_src_path:-"yes"}" == "yes" ]]; then
 		display_alert "calculate_hash_for_variables               normalized" "${all_values}" "debug"

@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-2.0
 #
-# Copyright (c) 2013-2023 Igor Pecovnik, igor@armbian.com
+# Copyright (c) 2013-2026 Igor Pecovnik, igor@armbian.com
 #
 # This file is a part of the Armbian Build Framework
 # https://github.com/armbian/build/
@@ -48,24 +48,23 @@ function artifact_armbian-bsp-cli_prepare_version() {
 	do_normalize_src_path="no" calculate_hash_for_variables "${vars_to_hash_no_normalize[@]}" # don't normalize
 	declare hash_vars_no_normalize="${hash_variables}"
 
+	# The board files as they are, comments included: any change to them makes a new version.
+	declare hash_files="undetermined" # will be set by calculate_hash_for_files()
+	# shellcheck disable=SC2086 # SOURCED_BOARD_CONFIGS_FILENAME_LIST is a space-separated list of paths
+	calculate_hash_for_files ${SOURCED_BOARD_CONFIGS_FILENAME_LIST}
+	declare hash_board_files="${hash_files}"
+
 	declare -a vars_to_hash=(
 		"has_bootscript: ${bootscript_info[has_bootscript]}"
 		"has_extlinux: ${bootscript_info[has_extlinux]}"
 		"UBOOT_FW_ENV: ${UBOOT_FW_ENV}"                               # not included in bootscript
 		"KEEP_ORIGINAL_OS_RELEASE: ${KEEP_ORIGINAL_OS_RELEASE:-"no"}" # /etc/os-release
-		"BOARDFAMILY: ${BOARDFAMILY}"                                 # /etc/armbian-release
-		"LINUXFAMILY: ${LINUXFAMILY}"                                 # /etc/armbian-release
-		"IMAGE_TYPE: ${IMAGE_TYPE}"                                   # /etc/armbian-release
-		"BOARD_TYPE: ${BOARD_TYPE}"                                   # /etc/armbian-release
-		"INITRD_ARCH: ${INITRD_ARCH}"                                 # /etc/armbian-release
-		"KERNEL_IMAGE_TYPE: ${KERNEL_IMAGE_TYPE}"                     # /etc/armbian-release
-		"VENDOR: ${VENDOR}"                                           # /etc/armbian-release
-		"VENDORCOLOR: ${VENDORCOLOR}"                                 # /etc/armbian-release
-		"OVERLAY_DIR: ${OVERLAY_DIR}"                                 # /etc/armbian-release
-		"KERNEL_TARGET: ${KERNEL_TARGET}"                             # /etc/armbian-release
-		"KERNEL_TEST_TARGET: ${KERNEL_TEST_TARGET}"                   # /etc/armbian-release
-		"BOOT_SOC: ${BOOT_SOC}"                                       # /etc/armbian-release # See https://github.com/armbian/build/pull/6411
-		"hash_vars_no_normalize: ${hash_vars_no_normalize}"           # The non-normalized part, above
+		# /etc/armbian-release as the package writes it, without the build repository URL and commit: the commit changes with every
+		# commit, and neither is known when only gathering config (CONFIG_DEFS_ONLY=yes, eg. the CI matrix), so the version would differ
+		"armbian-release: $(armbian_bsp_cli_release_file | sed -E '/^BUILD_REPOSITORY_(URL|COMMIT)=/d')"
+		"board files: ${hash_board_files}"
+		"EXTRA_BSPDEPS: ${EXTRA_BSPDEPS}" # DEBIAN/control Depends
+		"hash_vars_no_normalize: ${hash_vars_no_normalize}" # The non-normalized part, above
 	)
 	declare hash_variables="undetermined" # will be set by calculate_hash_for_variables(), which normalizes the input
 	calculate_hash_for_variables "${vars_to_hash[@]}"
@@ -74,11 +73,60 @@ function artifact_armbian-bsp-cli_prepare_version() {
 
 	declare -a dirs_to_hash=(
 		"${SRC}/packages/bsp/common" # common stuff
+		"${SRC}/packages/bsp/${BOARD}" # board-specific stuff
 		"${SRC}/config/optional/_any_board/_packages/bsp-cli"
 		"${SRC}/config/optional/architectures/${ARCH}/_packages/bsp-cli"
 		"${SRC}/config/optional/families/${LINUXFAMILY}/_packages/bsp-cli"
 		"${SRC}/config/optional/boards/${BOARD}/_packages/bsp-cli"
 	)
+
+	# The hooks are hashed above only as source text: `install ${SRC}/packages/bsp/foo/bar` reads the
+	# same whether bar changed or not. So also hash the directory of every packages/ path they name,
+	# shared ones like packages/bsp/rk3399 or packages/blobs/riscv64/spacemit included.
+	declare hooks_text="${hooks_to_hash[*]}" hook_match hook_path hook_var hook_value
+	# Resolve the variables hooks build packages/ paths from. \b keeps $BOARD off $BOARDFAMILY. An empty or
+	# unusual value stays unresolved, and is warned about below rather than put into a path.
+	for hook_var in BOARD BOARDFAMILY LINUXFAMILY ARCH; do
+		hook_value="${!hook_var:-}"
+		[[ "${hook_value}" =~ ^[A-Za-z0-9._-]+$ ]] || continue
+		hooks_text="$(LC_ALL=C sed -E 's/\$(\{'"${hook_var}"'\}|'"${hook_var}"'\b)/'"${hook_value}"'/g' <<< "${hooks_text}")"
+	done
+	declare -A hook_dirs=() hook_paths_unhashed=()
+	# packages/ must follow ${SRC}/ or start a word: not dist-packages/foo/bar or /var/lib/packages/foo/bar.
+	# Not ${SRC}/ alone, so a relative packages/bsp/foo or ./packages/bsp/foo after a cd "${SRC}" is still seen.
+	declare hook_path_start='((^|[^A-Za-z0-9._/-])(\./)?|\$\{?SRC\}?"?/)'
+	while read -r hook_match; do
+		hook_match="packages/${hook_match#*packages/}" # drop what matched hook_path_start
+		hook_path="${hook_match%/}"
+		[[ -d "${SRC}/${hook_path}" ]] || hook_path="${hook_path%/*}" # a file, or a name cut short by a variable
+		if [[ "${hook_path}" != packages/[!/]*/[!/]* ]]; then         # never all of packages/bsp
+			hook_paths_unhashed["${hook_match}"]=1
+			continue
+		fi
+		hook_dirs["${SRC}/${hook_path}"]=1
+	done < <(LC_ALL=C grep -oE "${hook_path_start}"'packages/[A-Za-z0-9._-]+/[A-Za-z0-9._/-]+' <<< "${hooks_text}" || true)
+	# A variable right after packages/ or packages/<x>/ stops the grep above before it matches at all.
+	while read -r hook_match; do
+		hook_paths_unhashed["packages/${hook_match#*packages/}"]=1
+	done < <(LC_ALL=C grep -oE "${hook_path_start}"'packages/([A-Za-z0-9._-]+/)?\$\{?[A-Za-z_][A-Za-z0-9_]*\}?' <<< "${hooks_text}" || true)
+	for hook_match in "${!hook_paths_unhashed[@]}"; do
+		display_alert "bsp-cli: a hook installs from a path that does not version the package" "'${hook_match}': changes there will not rebuild it; spell the directory out, or use \${BOARD}, \${BOARDFAMILY}, \${LINUXFAMILY} or \${ARCH}" "wrn"
+	done
+
+	# Skip a dir that is, or is inside, one already listed (packages/bsp/${BOARD}/rtl_bt, jethub/jethubj100
+	# under jethub): its files would be hashed twice, and the version would depend on how hooks spell paths.
+	# Sorted, so a parent is always listed before its children.
+	declare -a hook_dirs_sorted=()
+	declare hook_dir listed_dir
+	mapfile -t hook_dirs_sorted < <(printf '%s\n' "${!hook_dirs[@]}" | LC_ALL=C sort)
+	for hook_dir in "${hook_dirs_sorted[@]}"; do
+		[[ -n "${hook_dir}" ]] || continue # printf prints an empty line when there are no hook dirs
+		for listed_dir in "${dirs_to_hash[@]}"; do
+			[[ "${hook_dir}" == "${listed_dir}" || "${hook_dir}" == "${listed_dir}/"* ]] && continue 2
+		done
+		dirs_to_hash+=("${hook_dir}")
+	done
+
 	declare hash_files="undetermined"
 	calculate_hash_for_all_files_in_dirs "${dirs_to_hash[@]}"
 	packages_config_hash="${hash_files}"
@@ -147,7 +195,7 @@ function artifact_armbian-bsp-cli_cli_adapter_config_prep() {
 }
 
 function artifact_armbian-bsp-cli_get_default_oci_target() {
-	artifact_oci_target_base="${GHCR_SOURCE}/armbian/os/"
+	artifact_oci_target_base="${OCI_SERVER}/${OCI_PATH}/"
 }
 
 function artifact_armbian-bsp-cli_is_available_in_local_cache() {

@@ -2,7 +2,7 @@
 #
 # SPDX-License-Identifier: GPL-2.0
 #
-# Copyright (c) 2013-2023 Igor Pecovnik, igor@armbian.com
+# Copyright (c) 2013-2026 Igor Pecovnik, igor@armbian.com
 #
 # This file is a part of the Armbian Build Framework
 # https://github.com/armbian/build/
@@ -78,6 +78,21 @@ function create_image_from_sdcard_rootfs() {
 		run_host_command_logged rsync -rLtWh --info=progress0,stats1 "$SDCARD/boot" "$MOUNT" # fat32
 	else
 		run_host_command_logged rsync -aHWXh --info=progress0,stats1 "$SDCARD/boot" "$MOUNT" # ext4
+	fi
+
+	# A tool that cannot read the root (btrfs, LUKS) writes armbian-preset.conf to the boot partition.
+	# This file tells it that the image reads the preset there at boot (armbian-boot-preset).
+	# Only with a first login left: else the boot script removes the preset unread.
+	if [[ -f "${SDCARD}/usr/lib/armbian/armbian-boot-preset" && -f "${SDCARD}/root/.not_logged_in_yet" ]]; then
+		declare boot_dir
+		for boot_dir in "${MOUNT}/boot" "${MOUNT}/boot/efi" "${MOUNT}/boot/firmware"; do
+			# Without an fstab entry, the ESP is not mounted at boot.
+			[[ "${boot_dir}" == "${MOUNT}/boot/efi" && "${UEFI_MOUNT_POINT_SKIP_FSTAB:-no}" == "yes" ]] && continue
+			if mountpoint -q "${boot_dir}"; then
+				display_alert "Boot preset marker" "${boot_dir#"${MOUNT}"}/armbian-preset.supported" "debug"
+				echo "1" > "${boot_dir}/armbian-preset.supported"
+			fi
+		done
 	fi
 
 	call_extension_method "pre_update_initramfs" "config_pre_update_initramfs" <<- 'PRE_UPDATE_INITRAMFS'
