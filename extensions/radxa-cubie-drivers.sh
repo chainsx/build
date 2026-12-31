@@ -19,8 +19,8 @@ function post_install_kernel_debs__radxa_cubie_drivers() {
 		esac
 		deb="${package}_${version}_all.deb"
 		url="https://github.com/radxa-pkg/${repo}/releases/download/${version}/${deb}"
-		if ! printf '%s  %s\n' "${checksums[$package]}" "${cache}/${deb}" | sha256sum --check --status; then
-			tmp=$(mktemp "${cache}/${deb}.XXXXXX")
+		if [[ ! -f "${cache}/${deb}" ]] || ! printf '%s  %s\n' "${checksums[$package]}" "${cache}/${deb}" | sha256sum --check --status; then
+			tmp=$(mktemp "${WORKDIR}/${deb}.XXXXXX")
 			run_host_command_logged curl -fsSL --retry 3 -o "${tmp}" "${url}"
 			printf '%s  %s\n' "${checksums[$package]}" "${tmp}" | sha256sum --check --quiet ||
 				exit_with_error "Invalid checksum for ${deb}"

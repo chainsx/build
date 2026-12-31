@@ -23,6 +23,7 @@ declare -g UBOOT_TARGET_MAP=";;boot0_sdcard.bin boot0_ufs.bin boot0_spinor.bin b
 
 declare -g OFFSET=16
 declare -g SRC_EXTLINUX="yes"
+declare -g SERIALCON="ttyAS0"
 declare -g NAME_INITRD="initrd.img"
 declare -g SRC_CMDLINE="console=ttyAS0,115200n8 rootwait clk_ignore_unused mac_addr=\${mac} quiet loglevel=8 earlycon console=tty1 coherent_pool=2M irqchip.gicv3_pseudo_nmi=0 cgroup_enable=cpuset cgroup_memory=1 cgroup_enable=memory swapaccount=1 kasan=off init=/sbin/init"
 declare -g MODULES="galcore"
