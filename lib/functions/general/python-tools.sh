@@ -11,6 +11,14 @@
 # If you know to tame it, teach me. I'd rather not know about PYTHONUSERBASE and such.
 # --rpardini
 
+# Check build imports without packages from the host or the current directory.
+function check_python_tool_imports() {
+	env -i "PATH=${PATH}" "PYTHONPATH=${1}" "${PYTHON3_INFO[BIN]}" -BPS - <<- 'PYTHON'
+		from git import Actor
+		import coloredlogs, elftools, jinja2, libfdt, markdown_it, pygments, rich, unidecode, unidiff, yaml
+	PYTHON
+}
+
 # call: prepare_python_and_pip # this defines global PYTHON3_INFO dict and PYTHON3_VARS array
 function prepare_python_and_pip() {
 	assert_prepared_host # this needs a prepared host to work; avoid fake errors about "python3-pip" not being installed
@@ -66,16 +74,7 @@ function prepare_python_and_pip() {
 	if [[ "${deploy_to_non_cache_dir:-"no"}" == "yes" ]]; then
 		display_alert "Using non-cache dir" "PIP: ${non_cache_dir}" "warn"
 		python_pip_cache="${non_cache_dir}"
-	else
-		# if the non-cache dir exists, copy it into place, if not already existing...
-		if [[ -d "${non_cache_dir}" && ! -d "${python_pip_cache}" ]]; then
-			display_alert "Deploying pip cache from Docker image" "${non_cache_dir} -> ${python_pip_cache}" "info"
-			run_host_command_logged cp -pr "${non_cache_dir}" "${python_pip_cache}"
-		fi
 	fi
-
-	# we run as root, but with --user; --break-system-packages is required due to PEP 668 (no system packages are installed here anyway)
-	declare -a pip3_extra_args=("--no-warn-script-location" "--user" "--root-user-action=ignore" "--break-system-packages")
 
 	declare python_hash_base="${python_pip_cache}/pip_pkg_hash"
 	declare python_hash_file="${python_hash_base}_${python3_pip_dependencies_hash}"
@@ -94,7 +93,7 @@ function prepare_python_and_pip() {
 		[VERSION]="${python3_version}"
 		[VERSION_STRING]="${python3_version_string}"
 		[PIP_VERSION]="${pip3_version_number}"
-		[GET_PIP_BIN]="${PYTHON3_INFO[USERBASE]}/bin/get-pip-${pip3_version_number}.py"
+		[GET_PIP_BIN]="${python_pip_cache}/get-pip-${pip3_version_number}.py"
 	)
 
 	# declare a readonly global array for ENV vars to invoke python3 with
@@ -103,46 +102,68 @@ function prepare_python_and_pip() {
 		"PYTHONUSERBASE=${PYTHON3_INFO[USERBASE]}"
 		"PYTHONUNBUFFERED=yes"
 		"PYTHONPYCACHEPREFIX=${PYTHON3_INFO[PYCACHEPREFIX]}"
-		"PATH='${PYTHON3_INFO[USERBASE]}/bin:${PATH}'"
+		"PATH=${PYTHON3_INFO[USERBASE]}/bin:${PATH}"
 	)
 
-	# If the hash file exists, we're done.
-	if [[ -f "${python_hash_file}" ]]; then
+	# Concurrent builds share the same package directory.
+	declare python_lock_fd
+	mkdir -p "${python_pip_cache}"
+	exec {python_lock_fd}< "${python_pip_cache}" || exit_with_error "Cannot open pip cache"
+	wait_for_flock "${python_lock_fd}" "Python package cache"
+
+	if [[ -f "${python_hash_file}" ]] && check_python_tool_imports "${python3_modules_path}" 2>/dev/null; then
 		display_alert "Using cached pip packages for Python tools" "${python3_pip_dependencies_hash}" "info"
 	else
-		display_alert "Installing pip packages for Python tools" "${python3_pip_dependencies_hash:0:10}" "info"
-		# remove the old hashes matching base, don't leave junk behind
-		run_host_command_logged rm -fv "${python_hash_base}*"
+		if [[ -f "${python_hash_file}" ]]; then
+			display_alert "Repairing incomplete Python package cache" "${python_pip_cache}" "warn"
+		fi
+		run_host_command_logged rm -fv "${python_hash_base}_*"
+		run_host_command_logged rm -rf "${python3_user_base}"
 
-		# If get-pip.py is not present, download it, using curl.
-		if [[ ! -f "${PYTHON3_INFO[GET_PIP_BIN]}" ]]; then
-			display_alert "Downloading get-pip.py" "from https://bootstrap.pypa.io/get-pip.py" "info"
-			run_host_command_logged curl -sSL -o "${PYTHON3_INFO[GET_PIP_BIN]}" "https://bootstrap.pypa.io/get-pip.py"
+		if [[ "${python_pip_cache}" != "${non_cache_dir}" && -f "${non_cache_dir}/${python_hash_file##*/}" ]] &&
+			check_python_tool_imports "${non_cache_dir}/base/lib/${python3_version_string}/site-packages" 2>/dev/null; then
+			display_alert "Deploying pip cache from Docker image" "${non_cache_dir} -> ${python_pip_cache}" "info"
+			run_host_command_logged cp -pr "${non_cache_dir}/base" "${python3_user_base}"
+		else
+			display_alert "Installing pip packages for Python tools" "${python3_pip_dependencies_hash:0:10}" "info"
+			install_python_tool_packages
 		fi
 
-		# Install pip, using get-pip.py; that bootstraps pip using an embedded, temporary, pip contained in get-pip.py
-		display_alert "Installing pip using get-pip.py" "${pip3_version_number}" "info"
-		declare -a python_proxy_env=(
-			"http_proxy=${http_proxy:-${HTTP_PROXY:-}}"
-			"https_proxy=${https_proxy:-${HTTPS_PROXY:-}}"
-			"HTTP_PROXY=${HTTP_PROXY:-${http_proxy:-}}"
-			"HTTPS_PROXY=${HTTPS_PROXY:-${https_proxy:-}}"
-			"ftp_proxy=${ftp_proxy:-${FTP_PROXY:-}}"
-			"FTP_PROXY=${FTP_PROXY:-${ftp_proxy:-}}"
-			"no_proxy=${no_proxy:-${NO_PROXY:-}}"
-			"NO_PROXY=${NO_PROXY:-${no_proxy:-}}"
-			"APT_PROXY_ADDR=${APT_PROXY_ADDR:-}"
-		)
-		run_host_command_logged env -i "${python_proxy_env[@]@Q}" "${PYTHON3_VARS[@]@Q}" "${PYTHON3_INFO[BIN]}" "${PYTHON3_INFO[GET_PIP_BIN]}" "${pip3_extra_args[@]}" "pip==${pip3_version_number}"
-
-		# Install the dependencies
-		display_alert "Installing Python dependencies" "from ${python3_pip_dependencies_path}" "info"
-		run_host_command_logged env -i "${python_proxy_env[@]@Q}" "${PYTHON3_VARS[@]@Q}" "${PYTHON3_INFO[BIN]}" -m pip install "${pip3_extra_args[@]}" -r "${python3_pip_dependencies_path}"
-
-		# Create the hash file
+		check_python_tool_imports "${python3_modules_path}" || exit_with_error "Python tool imports failed" "${python3_modules_path}"
 		run_host_command_logged touch "${python_hash_file}"
 	fi
+	exec {python_lock_fd}<&-
 
 	_already_prepared_python_and_pip="yes"
 	return 0
+}
+
+function install_python_tool_packages() {
+	# Keep the cache portable even when the host provides a matching package.
+	declare -a pip3_extra_args=("--no-warn-script-location" "--user" "--root-user-action=ignore" "--break-system-packages" "--ignore-installed")
+
+	# If get-pip.py is not present, download it, using curl.
+	if [[ ! -f "${PYTHON3_INFO[GET_PIP_BIN]}" ]]; then
+		display_alert "Downloading get-pip.py" "from https://bootstrap.pypa.io/get-pip.py" "info"
+		run_host_command_logged curl -fsSL --remove-on-error -o "${PYTHON3_INFO[GET_PIP_BIN]}" "https://bootstrap.pypa.io/get-pip.py"
+	fi
+
+	# Install pip, using get-pip.py; that bootstraps pip using an embedded, temporary, pip contained in get-pip.py
+	display_alert "Installing pip using get-pip.py" "${PYTHON3_INFO[PIP_VERSION]}" "info"
+	declare -a python_proxy_env=(
+		"http_proxy=${http_proxy:-${HTTP_PROXY:-}}"
+		"https_proxy=${https_proxy:-${HTTPS_PROXY:-}}"
+		"HTTP_PROXY=${HTTP_PROXY:-${http_proxy:-}}"
+		"HTTPS_PROXY=${HTTPS_PROXY:-${https_proxy:-}}"
+		"ftp_proxy=${ftp_proxy:-${FTP_PROXY:-}}"
+		"FTP_PROXY=${FTP_PROXY:-${ftp_proxy:-}}"
+		"no_proxy=${no_proxy:-${NO_PROXY:-}}"
+		"NO_PROXY=${NO_PROXY:-${no_proxy:-}}"
+		"APT_PROXY_ADDR=${APT_PROXY_ADDR:-}"
+	)
+	run_host_command_logged env -i "${python_proxy_env[@]@Q}" "${PYTHON3_VARS[@]@Q}" "${PYTHON3_INFO[BIN]}" "${PYTHON3_INFO[GET_PIP_BIN]}" "${pip3_extra_args[@]}" "pip==${PYTHON3_INFO[PIP_VERSION]}"
+
+	# Install the dependencies
+	display_alert "Installing Python dependencies" "from ${PYTHON3_INFO[REQUIREMENTS_PATH]}" "info"
+	run_host_command_logged env -i "${python_proxy_env[@]@Q}" "${PYTHON3_VARS[@]@Q}" "${PYTHON3_INFO[BIN]}" -m pip install "${pip3_extra_args[@]}" -r "${PYTHON3_INFO[REQUIREMENTS_PATH]}"
 }
