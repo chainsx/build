@@ -39,6 +39,17 @@ function pre_package_kernel_headers__cubie_bsp() {
 	cp -a "${kernel_work_dir}/bsp/include" "${headers_target_dir}/bsp/"
 }
 
+# Extlinux passes a raw initramfs to booti. Keep the stable name valid
+# both during image creation and after kernel upgrades.
+function post_family_tweaks_bsp__cubie_initrd() {
+	local hook="${destination}/etc/initramfs/post-update.d/99-uboot"
+	cat > "${hook}" <<- 'EOF'
+		#!/bin/sh -e
+		ln -sfn "${2##*/}" /boot/initrd.img
+	EOF
+	chmod 755 "${hook}"
+}
+
 # This function is also shipped in the U-Boot package. All three offsets
 # are in 512-byte units, including on UFS with 4096-byte logical sectors.
 function write_uboot_platform() {
