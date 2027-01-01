@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Check the A7Z edge image without mounting it or opening a block device.
+# Check an A7Z SD image without mounting it or opening a block device.
 set -euo pipefail
 export LC_ALL=C
-image=$(realpath "${1:?Pass an Armbian A7Z edge image}")
+image=$(realpath "${1:?Pass an Armbian A7Z image}")
 package=$(realpath "${2:?Pass the matching U-Boot DEB}")
 [[ -f $image && -f $package ]]
 here=$(dirname "$(realpath "$0")")
@@ -11,22 +11,74 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cd "$tmp"
 dpkg-deb -x "$package" pkg
-boot=pkg/usr/lib/linux-u-boot-edge-radxa-cubie-a7z
-for item in boot0_sdcard.bin:131072 boot_package.fex:12582912; do
+files=(boot0_sdcard.bin:131072 boot_package.fex:12582912)
+case $(dpkg-deb -f "$package" Package) in
+    linux-u-boot-radxa-cubie-a7z-vendor)
+        branch=vendor
+        offset=16
+        files+=(boot0_ufs.bin:1056768)
+        ;;
+    linux-u-boot-radxa-cubie-a7z-edge)
+        branch=edge
+        offset=32
+        ;;
+    *) echo 'Expected an A7Z U-Boot package' >&2; exit 1 ;;
+esac
+boot=pkg/usr/lib/linux-u-boot-$branch-radxa-cubie-a7z
+for item in "${files[@]}"; do
     file=$boot/${item%:*}
     test -s "$file"
     cmp -n "$(stat -c %s "$file")" -i "${item#*:}:0" "$image" "$file"
 done
-sfdisk -d "$image" | grep -Eq 'start= *65536,.*type=83'
-dd if="$image" of=root.ext4 bs=1M skip=32 conv=sparse status=none
+sfdisk -d "$image" | grep -E "start= *$((offset * 2048)),.*type=83" >/dev/null
+dd if="$image" of=root.ext4 bs=1M skip="$offset" conv=sparse status=none
 e2fsck -fn root.ext4
+dtb=allwinner/sun60i-a733-cubie-a7z.dtb
+uuid=$(blkid -s UUID -o value root.ext4)
+function boot_link() {
+    debugfs -R "stat /boot/$1" root.ext4 | sed -n 's/^Fast link dest: "\(.*\)"$/\1/p'
+}
+
+if [[ $branch == vendor ]]; then
+    debugfs -R 'cat /boot/extlinux/extlinux.conf' root.ext4 >extlinux.conf
+    grep -Eq '^[[:space:]]*kernel /boot/Image$' extlinux.conf
+    grep -Eq '^[[:space:]]*initrd /boot/initrd\.img$' extlinux.conf
+    grep -F "fdt /boot/dtb/$dtb" extlinux.conf
+    grep -F "root=UUID=$uuid" extlinux.conf | grep -F 'console=ttyAS0,115200n8'
+    release=$(boot_link Image)
+    [[ $release == vmlinuz-6.6.*-vendor-sun60iw2 ]]
+    release=${release#vmlinuz-}
+    [[ $(boot_link initrd.img) == "initrd.img-$release" && $(boot_link dtb) == "dtb-$release" ]]
+    debugfs -R "dump /boot/vmlinuz-$release Image" root.ext4
+    debugfs -R "dump /boot/initrd.img-$release initrd" root.ext4
+    debugfs -R "dump /boot/dtb-$release/$dtb dtb" root.ext4
+    [[ $(od -An -tx1 -j56 -N4 Image | tr -d ' ') == 41524d64 ]]
+    lsinitramfs initrd >initrd-list
+    grep -Fx init initrd-list
+    grep -Ex '(usr/)?bin/sh' initrd-list
+    grep -Ex '(usr/)?lib/ld-linux-aarch64\.so\.1' initrd-list
+    [[ $(fdtget dtb / model) == 'Radxa Cubie A7Z' ]]
+    sd=/soc@3000000/sdmmc@4020000
+    [[ $(fdtget -tu dtb "$sd" max-frequency) == 200000000 && $(fdtget -tu dtb "$sd" bus-width) == 4 ]]
+    fdtget -p dtb "$sd" | grep -Fx sd-uhs-sdr104
+    modules=/usr/lib/modules/$release
+    debugfs -R "cat $modules/modules.dep" root.ext4 >modules.dep
+    for mod in galcore pvrsrvkm aic_load_fw_usb aic8800_fdrv_usb aic_btusb_usb; do
+        path=$(awk -F: -v mod="$mod" '$1 ~ ("/" mod "[.]ko([.].*)?$") {print $1; exit}' modules.dep)
+        [[ -n $path ]]
+        debugfs -R "dump $modules/$path ${path##*/}" root.ext4
+        [[ $(modinfo -F vermagic "./${path##*/}") == "$release "* ]]
+    done
+    echo 'A7Z vendor image checks passed'
+    exit 0
+fi
+
 debugfs -R 'cat /boot/armbianEnv.txt' root.ext4 >env.txt
 grep -Fx 'branch=edge' env.txt
-grep -Fx "rootdev=UUID=$(blkid -s UUID -o value root.ext4)" env.txt
-dtb=allwinner/sun60i-a733-cubie-a7z.dtb
+grep -Fx "rootdev=UUID=$uuid" env.txt
 grep -Fx "fdtfile=$dtb" env.txt
 for name in Image uInitrd dtb; do
-    target=$(debugfs -R "stat /boot/$name" root.ext4 | sed -n 's/^Fast link dest: "\(.*\)"$/\1/p')
+    target=$(boot_link "$name")
     test -n "$target"
     if [[ $name == dtb ]]; then target=$target/$dtb; fi
     debugfs -R "dump /boot/$target $name" root.ext4

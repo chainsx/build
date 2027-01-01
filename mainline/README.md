@@ -22,16 +22,20 @@ The SD bus supports four-bit UHS SDR104 at 200 MHz.
 
 ## Offline checks
 
-Pass the uncompressed edge image and its matching U-Boot package.
+Run `./mainline/verify-a7z-branches.sh` to check branch selection and Git cache isolation.
+The test needs Bash, Git and tar. It uses temporary repositories.
+
+Pass an uncompressed vendor or edge image and its matching U-Boot package.
 
 ```sh
 ./mainline/verify-a7z-image.sh path/to/image.img path/to/linux-u-boot.deb
 ```
 
-Install e2fsprogs, fdisk, initramfs-tools-core, device-tree-compiler and Python 3.
+Install e2fsprogs, fdisk, initramfs-tools-core, device-tree-compiler, kmod and Python 3.
 Allow space for a temporary copy of the root partition.
-The check reads the boot sectors, filesystem, UUID, boot script, kernel, DTBs and initramfs.
-A Debian 13 minimal image passed. Hardware boot validation of edge remains pending.
+The check reads the boot sectors, filesystem, UUID, kernel, DTBs and initramfs.
+It checks Extlinux and driver versions on vendor, or the boot script on edge.
+Both Debian 13 minimal images passed. Hardware boot validation of edge remains pending.
 
 ## Standalone build
 
