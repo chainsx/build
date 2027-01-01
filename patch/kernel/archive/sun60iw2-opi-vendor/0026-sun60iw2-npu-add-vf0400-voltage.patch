@@ -1,0 +1,22 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: chainsx <i@chainsx.cn>
+Date: Fri, 1 Jan 2027 00:00:00 +0800
+Subject: sun60iw2: npu: provide the VF0400 voltage entry
+
+The Cubie A7Z reports NPU VF0400. The 1008 MHz NPU OPP table only carried
+VF0401 and VF0501, so galcore printed "Get NPU VOL FAIL!" and received an
+unset voltage value. Keep the bootloader-controlled rail policy used by the
+board, while supplying the table entry required by the galcore lookup. The
+26 MHz and default clock paths use the same safe 960 mV value as VF0000.
+
+Signed-off-by: chainsx <i@chainsx.cn>
+---
+ arch/arm64/boot/dts/allwinner/sun60iw2p1-cpu-vf.dtsi | 2 ++
+ 1 file changed, 2 insertions(+)
+
+--- a/arch/arm64/boot/dts/allwinner/sun60iw2p1-cpu-vf.dtsi
++++ b/arch/arm64/boot/dts/allwinner/sun60iw2p1-cpu-vf.dtsi
+@@ -2102,0 +2103 @@
++			opp-microvolt-vf0400 = <960000>;
+@@ -2112,0 +2114 @@
++			opp-microvolt-26m-vf0400 = <960000>;

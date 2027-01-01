@@ -23,3 +23,19 @@ layout.
 the start of an existing SD card or UFS device because it contains boot sectors
 that overlap the partition table area. Hardware boot validation is still
 pending.
+
+## Armbian integration
+
+The A7Z board keeps the BSP path as the default and exposes the mainline path
+through the normal branch selector.
+
+```sh
+./compile.sh BOARD=radxa-cubie-a7z BRANCH=vendor
+./compile.sh BOARD=radxa-cubie-a7z BRANCH=edge
+```
+
+The `edge` path uses Linux 7.3, the mainline U-Boot and TF-A mirrors, and the
+A7Z TOC1 packer. It writes BOOT0 at 128 KiB and the TOC1 package at 12 MiB.
+The board DT keeps the SD controller at four-bit UHS SDR104 with a 200 MHz
+maximum. The `sdc0` tuning warning from the vendor driver is non-fatal and does
+not lower the negotiated speed.

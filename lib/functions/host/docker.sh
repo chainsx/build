@@ -316,6 +316,15 @@ function docker_cli_prepare_dockerfile() {
 		!/extensions
 		!/config/sources
 		!/config/templates
+		!/mainline/
+		!/mainline/pack-a7z-uboot.py
+		!/packages/
+		!/packages/blobs/
+		!/packages/blobs/sunxi/
+		!/packages/blobs/sunxi/sun60iw2/
+		packages/blobs/sunxi/sun60iw2/*
+		!packages/blobs/sunxi/sun60iw2/boot0_cubie-a7z.fex
+		!packages/blobs/sunxi/sun60iw2/scp_cubie-a7z.bin
 		${docker_un_ignore_dot_git}
 
 		# Ignore unnecessary files inside include directories
