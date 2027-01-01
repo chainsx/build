@@ -477,10 +477,10 @@ index 26087699b9d0f727b5d03662823cc772f2fc409f..8d3b60045917dde206a283093fed8312
  	/* Enable the watchdog with the shortest timeout (0.5 seconds) */
 diff --git a/plat/allwinner/common/sunxi_native_pm_ncat2.c b/plat/allwinner/common/sunxi_native_pm_ncat2.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..f63889868da9263b0a44c8e0534af264d3eafaca
+index 0000000000000000000000000000000000000000..7732ebffdc1540a6568bd441c8a655eb4b5733fc
 --- /dev/null
 +++ b/plat/allwinner/common/sunxi_native_pm_ncat2.c
-@@ -0,0 +1,140 @@
+@@ -0,0 +1,160 @@
 +/*
 + * Copyright (c) 2025, ARM Limited and Contributors. All rights reserved.
 + *
@@ -489,6 +489,7 @@ index 0000000000000000000000000000000000000000..f63889868da9263b0a44c8e0534af264
 +
 +#include <arch_helpers.h>
 +#include <common/debug.h>
++#include <drivers/delay_timer.h>
 +#include <lib/mmio.h>
 +#include <lib/mmio_poll.h>
 +#include <lib/psci/psci.h>
@@ -500,7 +501,12 @@ index 0000000000000000000000000000000000000000..f63889868da9263b0a44c8e0534af264
 +#include <sunxi_mmap.h>
 +#include <sunxi_private.h>
 +
-+#define SUNXI_WDOG0_SRST_REG		(SUNXI_R_WDOG_BASE + 0x0008)
++#define WDOG_SRST			U(0x08)
++#define WDOG_CFG			U(0x10)
++#define WDOG_MODE			U(0x14)
++#define WDOG_KEY			(U(0x16aa) << 16)
++#define WDOG_RESET_SYSTEM		U(1)
++#define WDOG_ENABLE			BIT_32(0)
 +
 +#define HOTPLUG_CONTROL_REG(n)		(SUNXI_R_CPUCFG_BASE + 0x200 + (n) * 4)
 +#define HOTPLUG_POWERMODE_REG(n)	(SUNXI_R_CPUCFG_BASE + 0x220 + (n) * 4)
@@ -601,8 +607,22 @@ index 0000000000000000000000000000000000000000..f63889868da9263b0a44c8e0534af264
 +
 +static void __dead2 sunxi_system_reset(void)
 +{
-+	/* Reset the whole system when using watchdog reset */
-+	mmio_write_32(SUNXI_WDOG0_SRST_REG, 0x16aa0001);
++#ifdef PLAT_sun60i_a733
++	/* WDT_CPUS requires a stopped timer for a software reset. */
++	mmio_write_32(SUNXI_R_WDOG_BASE + WDOG_MODE, WDOG_KEY);
++#endif
++	mmio_write_32(SUNXI_R_WDOG_BASE + WDOG_SRST, WDOG_KEY | BIT_32(0));
++
++#ifdef PLAT_sun60i_a733
++	mdelay(100);
++
++	/* Fall back to the independent WDT0 with a 500 ms timeout. */
++	mmio_write_32(SUNXI_WDOG_BASE + WDOG_MODE, WDOG_KEY);
++	mmio_clrsetbits_32(SUNXI_WDOG_BASE + WDOG_CFG, GENMASK_32(1, 0),
++			   WDOG_KEY | WDOG_RESET_SYSTEM);
++	mmio_write_32(SUNXI_WDOG_BASE + WDOG_MODE, WDOG_KEY | WDOG_ENABLE);
++	mdelay(1000);
++#endif
 +
 +	ERROR("PSCI: System reset failed\n");
 +	panic();

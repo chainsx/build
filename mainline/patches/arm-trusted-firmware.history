@@ -305,3 +305,17 @@ Date: 2027-01-02T02:21:09+08:00
     Use the DTC revision from the TF-A release for libfdt.
 
     Signed-off-by: chainsx <i@chainsx.cn>
+
+commit dd52e8f30d3a8a9a86c57e7b8eda561b09f30114
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-02T02:44:38+08:00
+
+    fix(allwinner): handle an active watchdog during A733 reset
+
+    Stop WDT_CPUS before requesting a software reset. Allow the reset to
+    complete and use the independent WDT0 timer if it fails.
+
+    Keep the A523 reset sequence unchanged.
+
+    Link: https://github.com/DockSeed/a733-bootchain/blob/797a561442a471d67985474fed440ed1dce18fa3/patches/tf-a/allwinner-system-reset-through-a-standalone-watchdog.patch
+    Signed-off-by: chainsx <i@chainsx.cn>
