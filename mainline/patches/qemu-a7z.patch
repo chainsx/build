@@ -1,0 +1,119 @@
+--- a/configs/devices/aarch64-softmmu/default.mak
++++ b/configs/devices/aarch64-softmmu/default.mak
+@@ -10,3 +10,7 @@
+ # CONFIG_SBSA_REF=n
+ # CONFIG_NPCM8XX=n
+ CONFIG_VMAPPLE=n
++CONFIG_ARM_VIRT=y
++CONFIG_SERIAL_MM=y
++CONFIG_GENERIC_LOADER=y
++CONFIG_SD=y
+--- a/hw/arm/virt.c
++++ b/hw/arm/virt.c
+@@ -29,6 +29,8 @@
+  */
+ 
+ #include "qemu/osdep.h"
++#include "hw/char/serial-mm.h"
++#include "hw/sd/allwinner-sdhost.h"
+ #include "qemu/datadir.h"
+ #include "qemu/units.h"
+ #include "qemu/option.h"
+@@ -170,10 +172,10 @@
+  */
+ static const MemMapEntry base_memmap[] = {
+     /* Space up to 0x8000000 is reserved for a boot ROM */
+-    [VIRT_FLASH] =              {          0, 0x08000000 },
++    [VIRT_FLASH] =              {          0, 0x01000000 },
+     [VIRT_CPUPERIPHS] =         { 0x08000000, 0x00020000 },
+     /* GIC distributor and CPU interfaces sit inside the CPU peripheral space */
+-    [VIRT_GIC_DIST] =           { 0x08000000, 0x00010000 },
++    [VIRT_GIC_DIST] =           { 0x03400000, 0x00010000 },
+     [VIRT_GIC_CPU] =            { 0x08010000, 0x00010000 },
+     [VIRT_GIC_V2M] =            { 0x08020000, 0x00001000 },
+     [VIRT_GIC_HYP] =            { 0x08030000, 0x00010000 },
+@@ -181,7 +183,7 @@
+     /* The space in between here is reserved for GICv3 CPU/vCPU/HYP */
+     [VIRT_GIC_ITS] =            { 0x08080000, 0x00020000 },
+     /* This redistributor space allows up to 2*64kB*123 CPUs */
+-    [VIRT_GIC_REDIST] =         { 0x080A0000, 0x00F60000 },
++    [VIRT_GIC_REDIST] =         { 0x03460000, 0x00100000 },
+     [VIRT_UART0] =              { 0x09000000, 0x00001000 },
+     [VIRT_RTC] =                { 0x09010000, 0x00001000 },
+     [VIRT_FW_CFG] =             { 0x09020000, 0x00000018 },
+@@ -1864,19 +1866,7 @@
+ 
+ static uint64_t virt_cpu_mp_affinity(VirtMachineState *vms, int idx)
+ {
+-    uint8_t clustersz;
+-
+-    /*
+-     * Adjust MPIDR to make TCG consistent (with 64-bit KVM hosts)
+-     * and to improve SGI efficiency.
+-     */
+-    if (vms->gic_version == VIRT_GIC_VERSION_2) {
+-        clustersz = GIC_TARGETLIST_BITS;
+-    } else {
+-        clustersz = GICV3_TARGETLIST_BITS;
+-    }
+-
+-    return arm_build_mp_affinity(idx, clustersz);
++    return (uint64_t)idx << 8;
+ }
+ 
+ static inline bool *virt_get_high_memmap_enabled(VirtMachineState *vms,
+@@ -2488,7 +2478,20 @@
+             create_uart(vms, VIRT_UART1, sysmem, serial1, false);
+         }
+     }
+-    create_uart(vms, VIRT_UART0, sysmem, serial_hd(0), false);
++    /* Passive backing for unmodelled peripheral registers. */
++    MemoryRegion *sunxi_io = g_new0(MemoryRegion, 1);
++    memory_region_init_ram(sunxi_io, NULL, "sunxi-io", 0x08000000, &error_fatal);
++    memory_region_add_subregion_overlap(sysmem, 0x01000000, sunxi_io, -1);
++    serial_mm_init(sysmem, 0x02500000, 2, qdev_get_gpio_in(vms->gic, 2),
++                   115200, serial_hd(0), DEVICE_LITTLE_ENDIAN);
++
++    /* The A64 host supports the PIO operations used by BL33. */
++    DeviceState *mmc = qdev_new(TYPE_AW_SDHOST_SUN50I_A64);
++    object_property_set_link(OBJECT(mmc), "dma-memory", OBJECT(sysmem),
++                             &error_fatal);
++    sysbus_realize_and_unref(SYS_BUS_DEVICE(mmc), &error_fatal);
++    sysbus_mmio_map(SYS_BUS_DEVICE(mmc), 0, 0x04020000);
++    sysbus_connect_irq(SYS_BUS_DEVICE(mmc), 0, qdev_get_gpio_in(vms->gic, 161));
+     if (vms->secure) {
+         create_uart(vms, VIRT_UART1, secure_sysmem, serial_hd(1), true);
+     }
+--- a/hw/cxl/cxl-host-stubs.c
++++ b/hw/cxl/cxl-host-stubs.c
+@@ -18,3 +18,8 @@
+ void cxl_fmws_update_mmio(void) {};
+ 
+ const MemoryRegionOps cfmws_ops;
++
++GSList *cxl_fmws_get_all_sorted(void)
++{
++    return NULL;
++}
+--- a/hw/sd/meson.build
++++ b/hw/sd/meson.build
+@@ -7,6 +7,6 @@
+ system_ss.add(when: 'CONFIG_OMAP', if_true: files('omap_mmc.c'))
+ system_ss.add(when: 'CONFIG_RASPI', if_true: files('bcm2835_sdhost.c'))
+ system_ss.add(when: 'CONFIG_ASPEED_SOC', if_true: files('aspeed_sdhci.c'))
+-system_ss.add(when: 'CONFIG_ALLWINNER_H3', if_true: files('allwinner-sdhost.c'))
++system_ss.add(when: 'CONFIG_SD', if_true: files('allwinner-sdhost.c'))
+ system_ss.add(when: 'CONFIG_NPCM7XX', if_true: files('npcm7xx_sdhci.c'))
+ system_ss.add(when: 'CONFIG_CADENCE_SDHCI', if_true: files('cadence_sdhci.c'))
+--- a/target/arm/helper.c
++++ b/target/arm/helper.c
+@@ -3056,7 +3056,8 @@
+ static uint64_t mpidr_read_val(CPUARMState *env)
+ {
+     ARMCPU *cpu = env_archcpu(env);
+-    uint64_t mpidr = cpu->mp_affinity;
++    /* A733 uses Aff1 for cores and Aff0 for threads. */
++    uint64_t mpidr = cpu->mp_affinity | (1U << 24);
+ 
+     if (arm_feature(env, ARM_FEATURE_V7MP)) {
+         mpidr |= (1U << 31);

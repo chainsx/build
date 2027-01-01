@@ -6,6 +6,7 @@ export LC_ALL=C
 image=$(realpath "${1:?Pass an Armbian A7Z image}")
 package=$(realpath "${2:?Pass the matching U-Boot DEB}")
 [[ -f $image && -f $package ]]
+[[ $# == 2 || ( $# == 3 && $3 == --cli ) ]]
 here=$(dirname "$(realpath "$0")")
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -33,6 +34,20 @@ done
 sfdisk -d "$image" | grep -E "start= *$((offset * 2048)),.*type=83" >/dev/null
 dd if="$image" of=root.ext4 bs=1M skip="$offset" conv=sparse status=none
 e2fsck -fn root.ext4
+if [[ ${3:-} == --cli ]]; then
+    debugfs -R 'cat /var/lib/dpkg/status' root.ext4 | awk '
+        /^Package: / { pkg = $2 }
+        /^Status: install ok installed$/ { print pkg }
+    ' >installed
+    for pkg in network-manager iperf3 mc wireless-regdb iw wpasupplicant "armbian-bsp-cli-radxa-cubie-a7z-$branch"; do
+        grep -Fx "$pkg" installed
+    done
+    if grep -Eq '^(armbian-desktop-.*|gdm3|sddm|lightdm)$' installed; then
+        echo 'Unexpected desktop package' >&2
+        exit 1
+    fi
+    echo 'Standard CLI packages present'
+fi
 dtb=allwinner/sun60i-a733-cubie-a7z.dtb
 uuid=$(blkid -s UUID -o value root.ext4)
 function boot_link() {
@@ -73,6 +88,9 @@ if [[ $branch == vendor ]]; then
     exit 0
 fi
 
+python3 -B "$here/verify-a7z-firmware.py" "$image" --package-dir "$boot"
+debugfs -R 'cat /etc/systemd/system/serial-getty@ttyS0.service.d/10-baud.conf' root.ext4 |
+    grep -F -- "-o '-- \\\\u' --noreset --noclear 115200"
 debugfs -R 'cat /boot/armbianEnv.txt' root.ext4 >env.txt
 grep -Fx 'branch=edge' env.txt
 grep -Fx "rootdev=UUID=$uuid" env.txt
@@ -84,7 +102,9 @@ release=${release#vmlinuz-}
 modules=/usr/lib/modules/$release
 debugfs -R "dump /boot/config-$release config" root.ext4
 debugfs -R "dump $modules/modules.dep modules.dep" root.ext4
-for feature in SUN60I_A733_CCU=y SUN55I_PCK600=y DMA_CMA=y CMA_SIZE_MBYTES=128 \
+for feature in MMC_SUNXI=y SERIAL_8250_DW=y PINCTRL_SUN60I_A733=y MFD_AXP20X_I2C=y REGULATOR_AXP20X=y \
+               USB_EHCI_HCD_PLATFORM=y AIC8800_SDK_USB=m AIC8800_SDK_BTUSB=m \
+               SUN60I_A733_CCU=y SUN55I_PCK600=y DMA_CMA=y CMA_SIZE_MBYTES=128 \
                DRM_POWERVR=m DRM_ETNAVIV=m VIDEO_SUNXI_CEDRUS=m VIDEO_SUNXI_CEDRUS_ENCODER=m; do
     grep -Fx "CONFIG_$feature" config || { echo "Missing CONFIG_$feature" >&2; exit 1; }
 done
@@ -97,11 +117,26 @@ function check_module() {
     file=./${path##*/}
     debugfs -R "dump $modules/$path $file" root.ext4
     [[ $(modinfo -F vermagic "$file") == "$release "* ]]
-    modinfo -F alias "$file" | grep -Fx "of:N*T*C$compatible"
+    if [[ $compatible == usb:* ]]; then
+        modinfo -F alias "$file" | grep -F "$compatible"
+    else
+        modinfo -F alias "$file" | grep -Fx "of:N*T*C$compatible"
+    fi
     if [[ $mod == powervr ]]; then
         modinfo -F firmware "$file" | grep -Fx "$firmware"
+    elif [[ $mod == aic8800_fdrv_usb ]]; then
+        modinfo -F parm "$file" | grep -E '^align_param:.*\(int\)$'
     fi
 }
+for mod in aic_load_fw_usb aic8800_fdrv_usb aic_btusb_usb; do
+    check_module "$mod" usb:vA69Cp8D81
+done
+debugfs -R 'cat /usr/lib/modprobe.d/a7z-aic8800.conf' root.ext4 |
+    grep -Fx 'options aic8800_fdrv_usb align_param=64'
+for file in fmacfw_8800d80_h_u02.bin {fmacfw,fw_adid,fw_patch,fw_patch_table}_8800d80_u02.bin; do
+    debugfs -R "dump /usr/lib/firmware/aic8800/USB/aic8800D80/$file $file" root.ext4
+    test -s "$file"
+done
 check_module powervr img,img-rogue
 check_module etnaviv vivante,gc
 check_module sunxi-cedrus allwinner,sun60i-a733-video-engine
@@ -145,12 +180,17 @@ for path, kind in [("boot.scr", 6), ("uInitrd", 3)]:
             sys.exit("The image contains a different boot script")
     else:
         Path("initrd").write_bytes(data[64:])
-header = Path("Image").read_bytes()[:64]
+kernel = Path("Image").read_bytes()
+if b"Linux version 7.3.0-edge-sun60iw2 (build@sun60i)" not in kernel:
+    sys.exit("Unexpected Linux build banner")
+header = kernel[:64]
 offset, size = struct.unpack_from("<QQ", header, 8)
 limit = (0x48000000 - Path("initrd").stat().st_size) & ~4095
 if header[56:60] != b"ARM\x64" or not size or 0x41000000 + offset + size > limit:
     sys.exit("Invalid arm64 kernel or insufficient space below BL31")
 PY
+debugfs -R "dump /boot/initrd.img-$release initrd.img" root.ext4
+cmp initrd initrd.img
 lsinitramfs initrd >initrd-list
 grep -Fx init initrd-list
 grep -Ex '(usr/)?bin/sh' initrd-list

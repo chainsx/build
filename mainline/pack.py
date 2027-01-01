@@ -39,6 +39,7 @@ def check_dt(file, linux=False):
                 f"wrong CPU topology in {file}")
     require(fdt(file, "/reserved-memory/tf-a@48000000", "reg", "x") ==
             "0 48000000 0 200000", "missing 2 MiB BL31 window")
+    fdt(file, "/reserved-memory/tf-a@48000000", "no-map")
     mmc = fdt(file, "/aliases", "mmc0")
     serial = fdt(file, "/aliases", "serial0")
     require(mmc.endswith("/mmc@4020000") and serial.endswith("/serial@2500000"), "wrong aliases")
@@ -53,8 +54,21 @@ def check_dt(file, linux=False):
     if linux:
         fdt(file, mmc, "sd-uhs-sdr104")
         fdt(file, mmc, "vqmmc-supply", "x")
+        phy = "/soc@0/phy@4100400"
+        require(fdt(file, phy, "status") == "okay", "USB PHY disabled")
+        usb1 = fdt(file, phy, "phandle", "u") + " 1"
         for name in ("usb@4200000", "usb@4200400"):
-            require(fdt(file, "/soc@0/" + name, "status") == "okay", name + " disabled")
+            host = "/soc@0/" + name
+            require(fdt(file, host, "status") == "okay", name + " disabled")
+            require(fdt(file, host, "phys", "u") == usb1, name + " requires USB PHY 1")
+        r_pio = fdt(file, "/soc@0/pinctrl@7025000", "phandle", "u")
+        rails = ("/regulator-wifi-3v3", "/regulator-wifi-enable")
+        for pin, node in enumerate(rails):
+            require(fdt(file, node, "gpio", "u") == f"{r_pio} 1 {pin} 0", "wrong Wi-Fi GPIO")
+            fdt(file, node, "enable-active-high")
+            fdt(file, node, "regulator-always-on")
+        require(fdt(file, rails[1], "vin-supply", "u") == fdt(file, rails[0], "phandle", "u"),
+                "missing Wi-Fi power dependency")
         check_accelerators(file)
 
 
