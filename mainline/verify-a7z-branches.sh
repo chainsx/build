@@ -32,14 +32,24 @@ function check_branch() (
 		[[ $LINUXCONFIG == linux-sun60iw2-vendor && $KERNELPATCHDIR == sun60iw2-vendor ]]
 		[[ $OFFSET == 16 && $SERIALCON == ttyAS0 && $SRC_EXTLINUX == yes ]]
 		[[ $NAME_INITRD == initrd.img && $MODULES == galcore && ${extensions[0]} == radxa-cubie-drivers ]]
-		if declare -F uboot_custom_postprocess >/dev/null; then exit 1; fi
+		for hook in uboot_custom_postprocess atf_make_config__a7z_dtc post_config_uboot_target__a7z_version custom_kernel_make_params__a7z_version; do
+			if declare -F "$hook" >/dev/null; then exit 1; fi
+		done
 	else
 		[[ $BOOTSOURCE == https://github.com/chainsx/u-boot-sunxi.git ]]
 		[[ $KERNELSOURCE == https://github.com/chainsx/linux-sunxi-mainline.git ]]
 		[[ $BOOTCONFIG == radxa_cubie_a7z_defconfig && $UBOOT_COMPILER == aarch64-linux-gnu- ]]
-		[[ $UBOOT_HASH_EXTRA == "$(sha256sum "$SRC/packages/blobs/sunxi/sun60iw2/pack-a7z-uboot.py" | cut -d' ' -f1)" ]]
+		[[ $UBOOT_HASH_EXTRA =~ ^[0-9a-f]{64}$ ]]
+		echo "$UBOOT_HASH_EXTRA" > "$SRC/boot-hash"
 		[[ $ATFSOURCE == https://github.com/chainsx/arm-trusted-firmware-sunxi.git ]]
 		[[ $ATF_COMPILE == yes && $ATF_TARGET_MAP == *SUNXI_BOOT0_HEADER=1* ]]
+		[[ $ATFBRANCH =~ ^commit:[0-9a-f]{40}$ ]]
+		[[ $ATF_TARGET_MAP == *"BUILD_STRING=g${ATFBRANCH:7:12};"* ]]
+		declare -F atf_make_config__a7z_dtc >/dev/null
+		declare -F post_config_uboot_target__a7z_version >/dev/null
+		local -a common_make_params_quoted=()
+		custom_kernel_make_params__a7z_version
+		[[ ${common_make_params_quoted[0]} == KBUILD_BUILD_HOST=sun60i ]]
 		[[ $KERNEL_MAJOR_MINOR == 7.3 && $LINUXCONFIG == linux-sun60iw2-edge ]]
 		[[ $OFFSET == 32 && $SERIALCON == ttyS0 && -z ${SRC_EXTLINUX:-} ]]
 		[[ ${#extensions[@]} == 0 ]]
@@ -48,9 +58,16 @@ function check_branch() (
 
 # Vendor must also work without the edge packer.
 check_branch vendor
-mkdir -p "$SRC/packages/blobs/sunxi/sun60iw2"
-cp "$root/packages/blobs/sunxi/sun60iw2/pack-a7z-uboot.py" "$SRC/packages/blobs/sunxi/sun60iw2/"
+blobs=packages/blobs/sunxi/sun60iw2
+mkdir -p "$SRC/$blobs"
+cp "$root/$blobs"/{pack-a7z-uboot.py,boot0_cubie-a7z.fex,scp_cubie-a7z.bin} "$SRC/$blobs/"
 check_branch edge
+for input in pack-a7z-uboot.py boot0_cubie-a7z.fex scp_cubie-a7z.bin; do
+	previous=$(<"$SRC/boot-hash")
+	echo changed >> "$SRC/$blobs/$input"
+	check_branch edge
+	[[ $(<"$SRC/boot-hash") != "$previous" ]]
+done
 check_branch vendor
 
 source "$root/lib/functions/general/git.sh"
