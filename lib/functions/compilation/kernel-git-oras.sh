@@ -196,8 +196,7 @@ function kernel_prepare_bare_repo_from_oras_gitball() {
 
 	git_oras_tree_prepare_from_gitball \
 		"Kernel" "${kernel_git_bare_tree}" "${bare_tree_done_marker_file}" \
-		"${git_kernel_oras_ref}" "${git_bundles_dir}" "${git_kernel_ball_fn}" \
-		"${SRC}/cache/sources/linux-kernel-worktree"
+		"${git_kernel_oras_ref}" "${git_bundles_dir}" "${git_kernel_ball_fn}"
 
 	return 0
 }

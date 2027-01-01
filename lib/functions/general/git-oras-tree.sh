@@ -18,14 +18,13 @@
 # Everything is passed in explicitly: the callers own wildly different config vars, and outer-scope
 # coupling is what kept this from being reusable in the first place.
 
-# <what> <tree_dir> <marker_rel> <oci_ref> <bundles_dir> <ball_fn> [<stale_worktrees_dir>]
+# <what> <tree_dir> <marker_rel> <oci_ref> <bundles_dir> <ball_fn>
 #   what                human-readable subject for log lines, e.g. "Kernel" or "u-boot"
 #   tree_dir            where the tree lives, e.g. ${SRC}/cache/git-bare/u-boot
 #   marker_rel          done-marker, relative to tree_dir, e.g. ".git/armbian-bare-tree-done"
 #   oci_ref             full OCI reference including the tag
 #   bundles_dir         scratch directory for the download
 #   ball_fn             file name inside the artifact, e.g. "u-boot-complete.git.tar"
-#   stale_worktrees_dir optional; its *contents* are purged if the tree is (re-)extracted
 #
 # Idempotent, hard-fails via exit_with_error. Must run under a logging section; nothing here
 # is interactive.
@@ -36,7 +35,6 @@ function git_oras_tree_prepare_from_gitball() {
 	declare oci_ref="${4:?oci_ref is required}"
 	declare bundles_dir="${5:?bundles_dir is required}"
 	declare ball_fn="${6:?ball_fn is required}"
-	declare stale_worktrees_dir="${7:-""}"
 
 	declare done_marker="${tree_dir}/${marker_rel}"
 
@@ -48,17 +46,8 @@ function git_oras_tree_prepare_from_gitball() {
 			run_host_command_logged rm -rf "${tree_dir}"
 		fi
 
-		# Worktrees are registered on both ends: the worktree's .git file points into
-		# ${tree_dir}/.git/worktrees/<name>, and fetch_from_repo() hard-fails (see
-		# lib/functions/general/git.sh, "Bare repo worktree gitdir not found") when it finds a
-		# worktree whose registry entry has gone. Replacing the tree orphans every one of them,
-		# so they have to go with it. Contents only -- these directories are Docker mountpoints
-		# and removing the directory itself is EBUSY inside the container.
-		if [[ -n "${stale_worktrees_dir}" && -d "${stale_worktrees_dir}" ]]; then
-			display_alert "Purging ${what} worktrees orphaned by bare tree removal" "${stale_worktrees_dir}" "warn"
-			run_host_command_logged rm -rf "${stale_worktrees_dir:?}/"*
-		fi
-
+		# Other kernel versions share the worktree directory. Let fetch_from_repo
+		# check each registration when it uses that worktree.
 		wait_for_disk_sync "before ${what} git tree download"
 
 		declare git_oras_tree_tar_file

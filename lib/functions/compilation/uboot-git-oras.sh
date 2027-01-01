@@ -51,8 +51,7 @@ function uboot_prepare_bare_repo() {
 	git_oras_tree_prepare_from_gitball \
 		"u-boot" "${uboot_git_bare_tree}" "${marker_rel}" \
 		"${base_oras_ref}/u-boot-git:latest" \
-		"${uboot_git_bundles_dir}" "u-boot-complete.git.tar" \
-		"${SRC}/cache/sources/u-boot-worktree"
+		"${uboot_git_bundles_dir}" "u-boot-complete.git.tar"
 
 	return 0
 }

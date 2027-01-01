@@ -183,6 +183,51 @@ function git_ensure_safe_directory() {
 	fi
 }
 
+# Git can assign different IDs to worktrees with the same basename, e.g. main and main1.
+function git_prepare_cached_worktree() {
+	local workdir="${1:?}" repo="${2:?}" start="${3:?}"
+	local registry="${repo}/.git/worktrees" entry="" pointer="" relative
+	if [[ -L "${workdir}/.git" || -d "${workdir}/.git" ]]; then
+		exit_with_error "Expected a Git worktree file" "${workdir}/.git"
+	fi
+	if [[ -d "${workdir}" ]]; then
+		# Match the path below cache across host and Docker mounts.
+		local link suffix="${workdir#"${SRC}/cache"}/.git"
+		if [[ -f "${workdir}/.git" ]]; then
+			pointer=$(<"${workdir}/.git")
+		fi
+		# Recover the original registration if an older build linked two trees to one index.
+		for link in "${registry}"/*/gitdir; do
+			[[ -f "${link}" && $(<"${link}") == *"${suffix}" ]] || continue
+			entry="${link%/gitdir}"
+			if [[ "${pointer}" == */worktrees/"${entry##*/}" ]]; then
+				break
+			fi
+		done
+	fi
+
+	if [[ -z "${entry}" ]]; then
+		local target="${workdir}"
+		if [[ -d "${workdir}" ]]; then
+			# Register an empty directory and move only the link into the stale checkout.
+			target=$(mktemp -d "${workdir%/*}/armbian-worktree.XXXXXXXX")
+		fi
+		display_alert "Creating new worktree" "${workdir}" "git"
+		run_host_command_logged git -C "${repo}" worktree add "${target}" "${start}" --no-checkout --force
+		if [[ "${target}" != "${workdir}" ]]; then
+			mv -T "${target}/.git" "${workdir}/.git"
+			rmdir "${target}"
+		fi
+		pointer=$(<"${workdir}/.git")
+		entry="${registry}/${pointer##*/}"
+	fi
+
+	[[ -f "${entry}/gitdir" ]] || exit_with_error "Missing Git worktree registration" "${entry}"
+	relative=$(realpath --relative-to="${workdir}" "${entry}")
+	printf 'gitdir: %s\n' "${relative}" > "${workdir}/.git"
+	printf '%s/.git\n' "${workdir}" > "${entry}/gitdir"
+}
+
 # fetch_from_repo <url> <directory> <ref> <ref_subdir>
 # <url>: remote repository URL
 # <directory>: local directory; subdir for branch/tag will be created
@@ -244,42 +289,8 @@ function fetch_from_repo() {
 
 	# Support using worktrees; needs GIT_BARE_REPO_FOR_WORKTREE set
 	if [[ "x${GIT_BARE_REPO_FOR_WORKTREE}x" != "xx" ]]; then
-		# If it is already a worktree...
-		if [[ -f "${git_work_dir}/.git" ]]; then
-			display_alert "Using existing worktree" "${git_work_dir}" "git"
-		else
-			if [[ -d "${git_work_dir}" ]]; then
-				display_alert "Removing previously half-checked-out tree" "${git_work_dir}" "warn"
-				cd "${SRC}" || exit_with_error "Could not cd to ${SRC}"
-				rm -rf "${git_work_dir}"
-			fi
-			display_alert "Creating new worktree" "${git_work_dir}" "git"
-			run_host_command_logged git -C "${GIT_BARE_REPO_FOR_WORKTREE}" worktree add "${git_work_dir}" "${GIT_BARE_REPO_INITIAL_BRANCH}" --no-checkout --force
-			cd "${git_work_dir}" || exit
-		fi
+		git_prepare_cached_worktree "${git_work_dir}" "${GIT_BARE_REPO_FOR_WORKTREE}" "${GIT_BARE_REPO_INITIAL_BRANCH}"
 		cd "${git_work_dir}" || exit
-
-		# Fix the reference to the bare repo; this avoids errors when the bare repo is moved.
-		display_alert "Original gitdir: " "$(cat "${git_work_dir}/.git")" "git"
-		local git_work_dir_basename
-		git_work_dir_basename="$(basename "${git_work_dir}")"
-		echo "gitdir: $(realpath --relative-to=${git_work_dir} ${GIT_BARE_REPO_FOR_WORKTREE}/.git/worktrees/${git_work_dir_basename})" > "${git_work_dir}/.git"
-		display_alert "Modified gitdir: " "$(cat "${git_work_dir}/.git")" "git"
-
-		# Fix the bare repo's reference to the working tree; this avoids errors when the working tree is moved.
-		local bare_repo_wt_path="${GIT_BARE_REPO_FOR_WORKTREE}/.git/worktrees/${git_work_dir_basename}"
-		local bare_repo_wt_gitdir="${bare_repo_wt_path}/gitdir"
-		if [[ -f "${bare_repo_wt_gitdir}" ]]; then
-			display_alert "Original bare repo gitdir: " "$(cat "${bare_repo_wt_gitdir}")" "git"
-			run_host_command_logged echo "${git_work_dir}/.git" ">" "${bare_repo_wt_gitdir}"
-			display_alert "Modified bare repo gitdir: " "$(cat "${bare_repo_wt_gitdir}")" "git"
-		else
-			display_alert "No bare repo worktree gitdir found" "${bare_repo_wt_gitdir}" "err"
-			display_alert "Did you shuffle worktrees around?" "Don't shuffle worktrees around" "err"
-			display_alert "Did you shuffle bare trees around?" "Don't shuffle bare trees around" "err"
-			display_alert "Did you NOT do anything of the sort?" "Open a bug report / reset your cache." "err"
-			exit_with_error "Bare repo worktree gitdir not found: ${bare_repo_wt_gitdir}"
-		fi
 		git_ensure_safe_directory "${git_work_dir}"
 	else
 		mkdir -p "${git_work_dir}" || exit_with_error "No path or no write permission" "${git_work_dir}"
