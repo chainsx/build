@@ -77,6 +77,35 @@ debugfs -R 'cat /boot/armbianEnv.txt' root.ext4 >env.txt
 grep -Fx 'branch=edge' env.txt
 grep -Fx "rootdev=UUID=$uuid" env.txt
 grep -Fx "fdtfile=$dtb" env.txt
+release=$(boot_link Image)
+[[ $release == vmlinuz-7.3.*-edge-sun60iw2 ]]
+release=${release#vmlinuz-}
+[[ $(boot_link uInitrd) == "uInitrd-$release" && $(boot_link dtb) == "dtb-$release" ]]
+modules=/usr/lib/modules/$release
+debugfs -R "dump /boot/config-$release config" root.ext4
+debugfs -R "dump $modules/modules.dep modules.dep" root.ext4
+for feature in SUN60I_A733_CCU=y SUN55I_PCK600=y DMA_CMA=y CMA_SIZE_MBYTES=128 \
+               DRM_POWERVR=m DRM_ETNAVIV=m VIDEO_SUNXI_CEDRUS=m VIDEO_SUNXI_CEDRUS_ENCODER=m; do
+    grep -Fx "CONFIG_$feature" config || { echo "Missing CONFIG_$feature" >&2; exit 1; }
+done
+firmware=powervr/rogue_36.56.104.183_v1.fw
+debugfs -R "dump /usr/lib/firmware/$firmware rogue.fw" root.ext4
+function check_module() {
+    local mod=$1 compatible=$2 path file
+    path=$(awk -F: -v mod="$mod" '$1 ~ ("/" mod "[.]ko([.].*)?$") {print $1; exit}' modules.dep)
+    [[ -n $path ]] || { echo "Missing module $mod" >&2; exit 1; }
+    file=./${path##*/}
+    debugfs -R "dump $modules/$path $file" root.ext4
+    [[ $(modinfo -F vermagic "$file") == "$release "* ]]
+    modinfo -F alias "$file" | grep -Fx "of:N*T*C$compatible"
+    if [[ $mod == powervr ]]; then
+        modinfo -F firmware "$file" | grep -Fx "$firmware"
+    fi
+}
+check_module powervr img,img-rogue
+check_module etnaviv vivante,gc
+check_module sunxi-cedrus allwinner,sun60i-a733-video-engine
+check_module sunxi-cedrus-enc allwinner,sun60i-a733-video-engine-enc
 for name in Image uInitrd dtb; do
     target=$(boot_link "$name")
     test -n "$target"
@@ -96,6 +125,13 @@ here, boot = map(Path, sys.argv[1:])
 check_dt = runpy.run_path(str(here / "pack.py"))["check_dt"]
 check_dt(boot / "u-boot.dtb")
 check_dt(Path("dtb"), linux=True)
+fw = Path("rogue.fw").read_bytes()
+if len(fw) <= 4096 or len(fw) % 4096:
+    sys.exit("Invalid PowerVR firmware size")
+version, length, _, _, bvnc, _, flags, major = struct.unpack_from("<4IQIIH", fw, -4096)
+if (version, length, bvnc, flags & 1, major) != (3, 48, (36 << 48) | (56 << 32) | (104 << 16) | 183, 1, 1):
+    sys.exit("Incompatible PowerVR firmware for BVNC 36.56.104.183")
+print("PowerVR firmware matches BVNC 36.56.104.183")
 for path, kind in [("boot.scr", 6), ("uInitrd", 3)]:
     data = bytearray(Path(path).read_bytes())
     magic, crc, _, size, _, _, payload_crc = struct.unpack_from(">7I", data)
@@ -115,5 +151,8 @@ limit = (0x48000000 - Path("initrd").stat().st_size) & ~4095
 if header[56:60] != b"ARM\x64" or not size or 0x41000000 + offset + size > limit:
     sys.exit("Invalid arm64 kernel or insufficient space below BL31")
 PY
-lsinitramfs initrd | grep -Fx init
+lsinitramfs initrd >initrd-list
+grep -Fx init initrd-list
+grep -Ex '(usr/)?bin/sh' initrd-list
+grep -Ex '(usr/)?lib/ld-linux-aarch64\.so\.1' initrd-list
 echo 'A7Z edge image checks passed'
