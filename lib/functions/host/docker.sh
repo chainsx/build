@@ -316,15 +316,6 @@ function docker_cli_prepare_dockerfile() {
 		!/extensions
 		!/config/sources
 		!/config/templates
-		!/mainline/
-		!/mainline/pack-a7z-uboot.py
-		!/packages/
-		!/packages/blobs/
-		!/packages/blobs/sunxi/
-		!/packages/blobs/sunxi/sun60iw2/
-		packages/blobs/sunxi/sun60iw2/*
-		!packages/blobs/sunxi/sun60iw2/boot0_cubie-a7z.fex
-		!packages/blobs/sunxi/sun60iw2/scp_cubie-a7z.bin
 		${docker_un_ignore_dot_git}
 
 		# Ignore unnecessary files inside include directories
@@ -733,6 +724,11 @@ function docker_cli_prepare_launch() {
 		mkdir -p "${SRC}/${MOUNT_DIR}"
 		DOCKER_ARGS+=("--mount" "type=bind,source=${SRC}/${MOUNT_DIR},target=${DOCKER_ARMBIAN_TARGET_PATH}/${MOUNT_DIR}")
 	done
+
+	# Keep the optional packer out of the shared Docker image. Packages already use a bind mount.
+	if [[ -d "${SRC}/mainline" ]]; then
+		DOCKER_ARGS+=("--mount" "type=bind,source=${SRC}/mainline,target=${DOCKER_ARMBIAN_TARGET_PATH}/mainline,readonly")
+	fi
 
 	# userpatches: the host side is wherever USERPATCHES_PATH says; inside the container it always sits at the default location.
 	mkdir -p "${USERPATCHES_PATH}"
