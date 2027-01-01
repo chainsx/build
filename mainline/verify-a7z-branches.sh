@@ -37,7 +37,7 @@ function check_branch() (
 		[[ $BOOTSOURCE == https://github.com/chainsx/u-boot-sunxi.git ]]
 		[[ $KERNELSOURCE == https://github.com/chainsx/linux-sunxi-mainline.git ]]
 		[[ $BOOTCONFIG == radxa_cubie_a7z_defconfig && $UBOOT_COMPILER == aarch64-linux-gnu- ]]
-		[[ $UBOOT_HASH_EXTRA == "$(sha256sum "$SRC/mainline/pack-a7z-uboot.py" | cut -d' ' -f1)" ]]
+		[[ $UBOOT_HASH_EXTRA == "$(sha256sum "$SRC/packages/blobs/sunxi/sun60iw2/pack-a7z-uboot.py" | cut -d' ' -f1)" ]]
 		[[ $ATFSOURCE == https://github.com/chainsx/arm-trusted-firmware-sunxi.git ]]
 		[[ $ATF_COMPILE == yes && $ATF_TARGET_MAP == *SUNXI_BOOT0_HEADER=1* ]]
 		[[ $KERNEL_MAJOR_MINOR == 7.3 && $LINUXCONFIG == linux-sun60iw2-edge ]]
@@ -48,8 +48,8 @@ function check_branch() (
 
 # Vendor must also work without the edge packer.
 check_branch vendor
-mkdir "$SRC/mainline"
-cp "$root/mainline/pack-a7z-uboot.py" "$SRC/mainline/"
+mkdir -p "$SRC/packages/blobs/sunxi/sun60iw2"
+cp "$root/packages/blobs/sunxi/sun60iw2/pack-a7z-uboot.py" "$SRC/packages/blobs/sunxi/sun60iw2/"
 check_branch edge
 check_branch vendor
 

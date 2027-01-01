@@ -725,11 +725,6 @@ function docker_cli_prepare_launch() {
 		DOCKER_ARGS+=("--mount" "type=bind,source=${SRC}/${MOUNT_DIR},target=${DOCKER_ARMBIAN_TARGET_PATH}/${MOUNT_DIR}")
 	done
 
-	# Keep the optional packer out of the shared Docker image. Packages already use a bind mount.
-	if [[ -d "${SRC}/mainline" ]]; then
-		DOCKER_ARGS+=("--mount" "type=bind,source=${SRC}/mainline,target=${DOCKER_ARMBIAN_TARGET_PATH}/mainline,readonly")
-	fi
-
 	# userpatches: the host side is wherever USERPATCHES_PATH says; inside the container it always sits at the default location.
 	mkdir -p "${USERPATCHES_PATH}"
 	DOCKER_ARGS+=("--mount" "type=bind,source=${USERPATCHES_PATH},target=${DOCKER_ARMBIAN_TARGET_PATH}/userpatches")
