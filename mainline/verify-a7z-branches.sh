@@ -32,7 +32,8 @@ function check_branch() (
 		[[ $LINUXCONFIG == linux-sun60iw2-vendor && $KERNELPATCHDIR == sun60iw2-vendor ]]
 		[[ $OFFSET == 16 && $SERIALCON == ttyAS0 && $SRC_EXTLINUX == yes ]]
 		[[ $NAME_INITRD == initrd.img && $MODULES == galcore && ${extensions[0]} == radxa-cubie-drivers ]]
-		for hook in uboot_custom_postprocess atf_make_config__a7z_dtc post_config_uboot_target__a7z_version custom_kernel_make_params__a7z_version; do
+		for hook in uboot_custom_postprocess atf_make_config__a7z_dtc post_config_uboot_target__a7z_version \
+			custom_kernel_make_params__a7z_version post_family_tweaks_bsp__a7z_wifi; do
 			if declare -F "$hook" >/dev/null; then exit 1; fi
 		done
 	else
@@ -50,6 +51,9 @@ function check_branch() (
 		local -a common_make_params_quoted=()
 		custom_kernel_make_params__a7z_version
 		[[ ${common_make_params_quoted[0]} == KBUILD_BUILD_HOST=sun60i ]]
+		local destination=$SRC/edge
+		post_family_tweaks_bsp__a7z_wifi
+		grep -Fxq 'options aic8800_fdrv_usb align_param=64' "$destination/usr/lib/modprobe.d/a7z-aic8800.conf"
 		[[ $KERNEL_MAJOR_MINOR == 7.3 && $LINUXCONFIG == linux-sun60iw2-edge ]]
 		[[ $OFFSET == 32 && $SERIALCON == ttyS0 && -z ${SRC_EXTLINUX:-} ]]
 		[[ ${#extensions[@]} == 0 ]]
