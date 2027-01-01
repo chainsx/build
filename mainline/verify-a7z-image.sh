@@ -148,6 +148,11 @@ for name in Image uInitrd dtb; do
     debugfs -R "dump /boot/$target $name" root.ext4
     test -s "$name"
 done
+sd=/soc@0/mmc@4020000
+[[ $(fdtget -tu dtb "$sd" max-frequency) == 200000000 ]]
+[[ $(fdtget -tu dtb "$sd" bus-width) == 4 ]]
+fdtget -p dtb "$sd" | grep -Fx sd-uhs-sdr50
+fdtget -p dtb "$sd" | grep -Fx sd-uhs-sdr104
 debugfs -R 'dump /boot/boot.scr boot.scr' root.ext4
 python3 -B - "$here" "$boot" <<'PY'
 import runpy
