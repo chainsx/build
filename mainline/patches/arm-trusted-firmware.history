@@ -252,3 +252,56 @@ Author: chainsx <i@chainsx.cn>
 Date: 2027-01-01T04:11:00+08:00
 
     feat(allwinner): support A733 boot0 handoff and GIC-600 setup
+
+commit f672c14c023e1b0dc5c81cebcc8550e4b25d598f
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-02T01:28:19+08:00
+
+    fix(allwinner): register GICR frames before the first CPU probe
+
+    BL31 calls gic_pcpu_init() before bl31_platform_setup().
+    Register the frame list during early setup so CPU0 never
+    dereferences a null pointer.
+
+    Signed-off-by: chainsx <i@chainsx.cn>
+
+commit 369fb9b45ea6e9bd9415bf1f4c8d312784ca3762
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-02T01:28:19+08:00
+
+    docs(allwinner): document the A7Z cold boot checkpoint
+
+    Signed-off-by: chainsx <i@chainsx.cn>
+
+commit b44c080e6ec0aa06534ec37b878f4b3521fc30c0
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-02T02:21:09+08:00
+
+    fix(allwinner): bound PSCI waits for core power transitions
+
+    Return an internal failure if the PPU stalls in either state.
+    Release the hotplug request even when power-up times out.
+
+    Link: https://github.com/DockSeed/a733-bootchain/tree/797a561442a471d67985474fed440ed1dce18fa3/patches/tf-a
+    Signed-off-by: chainsx <i@chainsx.cn>
+
+commit 5254f733ebbf0c7676ea2a08d9cffa95bc2a5099
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-02T02:21:09+08:00
+
+    fix(allwinner): enable missing Cortex-A76 r4p1 workarounds on A733
+
+    Cover store prefetch, power-down and non-cacheable load ordering
+    on the two Cortex-A76 cores.
+
+    Signed-off-by: chainsx <i@chainsx.cn>
+
+commit d040ddce0b8c4d58f77ea970de66605f66438e30
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-02T02:21:09+08:00
+
+    build(allwinner): restore upstream submodule pins for standalone builds
+
+    Use the DTC revision from the TF-A release for libfdt.
+
+    Signed-off-by: chainsx <i@chainsx.cn>

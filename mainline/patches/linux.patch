@@ -2280,6 +2280,39 @@ index 782389bd5cd3d9e0117ebdfae707e1f61cb3e772..5af163f294f05dee2e735c4ba5efcc94
  F:	drivers/staging/media/sunxi/cedrus/
  
  ALPHA PORT
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-h3-nanopi-r1.dts b/arch/arm/boot/dts/allwinner/sun8i-h3-nanopi-r1.dts
+index 870649760f7075c1de98036944e2402e5c3563d0..debfa9255887028b8ab5bf7a607ae6082656f8a4 100644
+--- a/arch/arm/boot/dts/allwinner/sun8i-h3-nanopi-r1.dts
++++ b/arch/arm/boot/dts/allwinner/sun8i-h3-nanopi-r1.dts
+@@ -1,6 +1,6 @@
+ // SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+ /*
+- * Copyright (C) 2019 Igor Pecovnik <igor@armbian.com>
++ * Copyright (C) 2019 Igor Pecovnik
+  * Copyright (C) 2020 Jayantajit Gogoi <jayanta.gogoi525@gmail.com>
+  * Copyright (C) 2020 Yu-Tung Chang <mtwget@gmail.com>
+ */
+diff --git a/arch/arm/boot/dts/allwinner/sun8i-h3-orangepi-pc.dts b/arch/arm/boot/dts/allwinner/sun8i-h3-orangepi-pc.dts
+index b96e015f54eefb6a202c726b2031949f9b30f759..92fe5ed9b162138dc295bc5c262bab78a808f2fe 100644
+--- a/arch/arm/boot/dts/allwinner/sun8i-h3-orangepi-pc.dts
++++ b/arch/arm/boot/dts/allwinner/sun8i-h3-orangepi-pc.dts
+@@ -185,13 +185,9 @@ reg_vdd_cpux: regulator@65 {
+ 		regulator-name = "vdd-cpux";
+ 		silergy,fixed-microvolt = <1200000>;
+ 		/*
+-		 * The datasheet uses 1.1V as the minimum value of VDD-CPUX,
+-		 * however both the Armbian DVFS table and the official one
+-		 * have operating points with voltage under 1.1V, and both
+-		 * DVFS table are known to work properly at the lowest
+-		 * operating point.
+-		 *
+-		 * Use 1.0V as the minimum voltage instead.
++		 * The datasheet specifies a 1.1 V minimum. Both the vendor
++		 * and community DVFS tables work at lower voltages.
++		 * Allow 1.0 V for the lowest operating point.
+ 		 */
+ 		regulator-min-microvolt = <1000000>;
+ 		regulator-max-microvolt = <1300000>;
 diff --git a/arch/arm64/boot/dts/allwinner/Makefile b/arch/arm64/boot/dts/allwinner/Makefile
 index aa21f58a4be1f5df5f93d3852ebf5a76ceef1664..0acab2deda868da808702206709220b6ff62890f 100644
 --- a/arch/arm64/boot/dts/allwinner/Makefile

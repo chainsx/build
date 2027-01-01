@@ -692,3 +692,43 @@ Author: chainsx <i@chainsx.cn>
 Date: 2027-01-01T04:12:57+08:00
 
     sunxi: remove trailing whitespace from A733 sources
+
+commit d24ea77e6462c3c9ac82a875c687e55016a14f56
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-02T02:21:08+08:00
+
+    sunxi: cubie-a7z: Place the early stack in trained DRAM
+
+    BOOT0 trains DRAM before entering BL31. Use the stack relative to
+    the loaded image so that BL33 needs no extra SRAM window.
+
+    Signed-off-by: chainsx <i@chainsx.cn>
+
+commit fa3fab8b66ede58b0065d6defa48b687f549c0b2
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-02T02:21:08+08:00
+
+    sunxi: a733: Respect the existing BL31 no-map reservation
+
+    Keep the fallback reservation for boards without a full DT window.
+    The A7Z control tree already protects the complete 2 MiB range.
+
+    Signed-off-by: chainsx <i@chainsx.cn>
+
+commit 3fca518d4f0459746de0ac60f09918919415dc48
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-02T02:21:08+08:00
+
+    bootstd: Derive the script menu label from the environment file
+
+    Bound the scan to the script payload. Use a generic test fixture.
+
+    Signed-off-by: chainsx <i@chainsx.cn>
+
+commit 976a395718e20f0ee22fa1e5282665a54f330376
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-02T02:21:09+08:00
+
+    docs: Use distribution-neutral examples and board descriptions
+
+    Signed-off-by: chainsx <i@chainsx.cn>

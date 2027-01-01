@@ -3892,3 +3892,14 @@ Date: 2027-01-02T00:16:14+08:00
     Expose both video engines on the Cubie A7Z.
 
     Signed-off-by: chainsx <i@chainsx.cn>
+
+commit 1bb04c768263aee5e1f38ecdda2d9df95070b31d
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-02T01:29:11+08:00
+
+    docs: Use distribution-neutral descriptions for sunxi boards
+
+    Keep the original copyright holders and dates. Leave the device
+    tree properties unchanged.
+
+    Signed-off-by: chainsx <i@chainsx.cn>

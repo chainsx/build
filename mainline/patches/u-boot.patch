@@ -32,6 +32,39 @@ index ccddfaaf04ccdcb8cbd521cd7861622ed3af8cce..4947f1a63363e9538c18a4da13753ed5
  	.word	0xe5901018	// ldr  r1, [r0, #24]
  	.word	0xee041f16	// mcr  15, 0, r1, cr4, cr6, {0}; ICC_PMR
  	.word	0xe590101c	// ldr  r1, [r0, #28]
+diff --git a/arch/arm/dts/sun8i-h3-nanopi-r1.dts b/arch/arm/dts/sun8i-h3-nanopi-r1.dts
+index 870649760f7075c1de98036944e2402e5c3563d0..debfa9255887028b8ab5bf7a607ae6082656f8a4 100644
+--- a/arch/arm/dts/sun8i-h3-nanopi-r1.dts
++++ b/arch/arm/dts/sun8i-h3-nanopi-r1.dts
+@@ -1,6 +1,6 @@
+ // SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+ /*
+- * Copyright (C) 2019 Igor Pecovnik <igor@armbian.com>
++ * Copyright (C) 2019 Igor Pecovnik
+  * Copyright (C) 2020 Jayantajit Gogoi <jayanta.gogoi525@gmail.com>
+  * Copyright (C) 2020 Yu-Tung Chang <mtwget@gmail.com>
+ */
+diff --git a/arch/arm/dts/sun8i-h3-orangepi-pc.dts b/arch/arm/dts/sun8i-h3-orangepi-pc.dts
+index b96e015f54eefb6a202c726b2031949f9b30f759..92fe5ed9b162138dc295bc5c262bab78a808f2fe 100644
+--- a/arch/arm/dts/sun8i-h3-orangepi-pc.dts
++++ b/arch/arm/dts/sun8i-h3-orangepi-pc.dts
+@@ -185,13 +185,9 @@
+ 		regulator-name = "vdd-cpux";
+ 		silergy,fixed-microvolt = <1200000>;
+ 		/*
+-		 * The datasheet uses 1.1V as the minimum value of VDD-CPUX,
+-		 * however both the Armbian DVFS table and the official one
+-		 * have operating points with voltage under 1.1V, and both
+-		 * DVFS table are known to work properly at the lowest
+-		 * operating point.
+-		 *
+-		 * Use 1.0V as the minimum voltage instead.
++		 * The datasheet specifies a 1.1 V minimum. Both the vendor
++		 * and community DVFS tables work at lower voltages.
++		 * Allow 1.0 V for the lowest operating point.
+ 		 */
+ 		regulator-min-microvolt = <1000000>;
+ 		regulator-max-microvolt = <1300000>;
 diff --git a/arch/arm/include/asm/arch-sunxi/boot0.h b/arch/arm/include/asm/arch-sunxi/boot0.h
 index d79aea97a40354aac0a7095eab5e149fd59beeb2..f83c2a1bd49ffd727d180653f99f55ceae62761c 100644
 --- a/arch/arm/include/asm/arch-sunxi/boot0.h
@@ -30604,7 +30637,7 @@ index 6c9937128b974b0801d3bd3658e7b0c8e7ceaf3b..9cddd6a87359b63a8517f0ba2858e8ab
  /* Use priorty 0 to override the default if it happens to be linked in */
  SPL_LOAD_IMAGE_METHOD("sunxi SPI", 0, BOOT_DEVICE_SPI, spl_spi_load_image);
 diff --git a/board/sunxi/board.c b/board/sunxi/board.c
-index 3d1afec7c669807082027a3ddede6a9c6c0fe817..2677c66b4def115e1dcf319f7039abde9039d4b0 100644
+index 3d1afec7c669807082027a3ddede6a9c6c0fe817..fe5cb6fc14fd2809b28ab15ea39d8b1096c9e562 100644
 --- a/board/sunxi/board.c
 +++ b/board/sunxi/board.c
 @@ -17,6 +17,7 @@
@@ -30686,19 +30719,22 @@ index 3d1afec7c669807082027a3ddede6a9c6c0fe817..2677c66b4def115e1dcf319f7039abde
  static void sunxi_spl_store_dram_size(phys_addr_t dram_size)
  {
  	struct boot_file_head *spl = get_spl_header(SPL_DT_HEADER_VERSION);
-@@ -872,6 +896,22 @@ int board_late_init(void)
+@@ -872,6 +896,25 @@ int board_late_init(void)
  	usb_ether_init();
  #endif
  
 +#if defined(CONFIG_MACH_SUN60I_A733) && !defined(CONFIG_SPL_BUILD)
-+	/*
-+	 * BL31 (TF-A) stays resident at CONFIG_SUNXI_BL31_BASE while U-Boot
-+	 * runs. The initrd and the FDT are relocated into the highest free
-+	 * memory below U-Boot, which lands on top of BL31 and breaks PSCI.
-+	 * Reserve the BL31 window so the LMB allocator never hands it out.
-+	 */
 +	if (CONFIG_SUNXI_BL31_BASE) {
 +		phys_addr_t bl31_base = CONFIG_SUNXI_BL31_BASE;
++		const struct lmb_region *region;
++
++		/* The control DT may already reserve the entire BL31 window. */
++		alist_for_each(region, &lmb_get()->used_mem) {
++			if ((region->flags & LMB_NOMAP) &&
++			    region->base <= bl31_base &&
++			    region->base + region->size >= bl31_base + SZ_2M)
++				return 0;
++		}
 +
 +		if (lmb_alloc_mem(LMB_MEM_ALLOC_ADDR, 0, &bl31_base, SZ_2M,
 +				  LMB_NOOVERWRITE))
@@ -30709,7 +30745,7 @@ index 3d1afec7c669807082027a3ddede6a9c6c0fe817..2677c66b4def115e1dcf319f7039abde
  	return 0;
  }
  
-@@ -943,6 +983,10 @@ int ft_board_setup(void *blob, struct bd_info *bd)
+@@ -943,6 +986,10 @@ int ft_board_setup(void *blob, struct bd_info *bd)
  	bluetooth_dt_fixup(blob);
  	board_dt_fixup(blob);
  
@@ -30720,6 +30756,75 @@ index 3d1afec7c669807082027a3ddede6a9c6c0fe817..2677c66b4def115e1dcf319f7039abde
  #ifdef CONFIG_VIDEO_DT_SIMPLEFB
  	r = sunxi_simplefb_setup(blob);
  	if (r)
+diff --git a/boot/Kconfig b/boot/Kconfig
+index 3c750e4923bc63046a8ba9f52463f46eda4c8ac3..bc1e6bdd2b6757249d654413eef5dc6f30f95139 100644
+--- a/boot/Kconfig
++++ b/boot/Kconfig
+@@ -706,7 +706,7 @@ config BOOTMETH_VBE
+ 
+ config BOOTMETH_DISTRO
+ 	bool  # Options needed to boot any distro
+-	select BOOTMETH_SCRIPT if CMDLINE # E.g. Armbian uses scripts
++	select BOOTMETH_SCRIPT if CMDLINE
+ 	select BOOTMETH_EXTLINUX  # E.g. Debian uses these
+ 	select BOOTMETH_EXTLINUX_PXE if CMD_PXE && CMD_NET && DM_ETH
+ 	select BOOTMETH_EFILOADER if EFI_BINARY_EXEC # E.g. Ubuntu uses this
+diff --git a/boot/bootmeth_script.c b/boot/bootmeth_script.c
+index cd50977cc40439f32694c88b2b13a79c948610b5..0e74a9026d23a2f3fd2c03a359b1919b0370847f 100644
+--- a/boot/bootmeth_script.c
++++ b/boot/bootmeth_script.c
+@@ -19,6 +19,7 @@
+ #include <malloc.h>
+ #include <mapmem.h>
+ #include <net.h>
++#include <linux/ctype.h>
+ 
+ #define SCRIPT_FNAME1	"boot.scr.uimg"
+ #define SCRIPT_FNAME2	"boot.scr"
+@@ -40,24 +41,31 @@ static int script_check(struct udevice *dev, struct bootflow_iter *iter)
+  */
+ static int script_fill_info(struct bootflow *bflow)
+ {
+-	char *name = NULL;
+-	char *data;
++	char *data, *name, *suffix;
+ 	uint len;
+ 	int ret;
+ 
+ 	log_debug("parsing bflow file size %x\n", bflow->size);
+ 
+ 	ret = image_locate_script(bflow->buf, bflow->size, NULL, NULL, &data, &len);
+-	if (!ret) {
+-		if (strstr(data, "armbianEnv"))
+-			name = "Armbian";
+-	}
+-
+-	if (name) {
+-		bflow->os_name = strdup(name);
+-		if (!bflow->os_name)
+-			return log_msg_ret("os", -ENOMEM);
+-	}
++	if (ret)
++		return 0;
++
++	/* Use the distribution prefix of a <name>Env.txt file. */
++	suffix = strnstr(data, "Env.txt", len);
++	if (!suffix)
++		return 0;
++
++	name = suffix;
++	while (name > data && isalnum(name[-1]))
++		name--;
++	if (name == suffix || suffix - name > 32 || !isalpha(*name))
++		return 0;
++
++	bflow->os_name = strndup(name, suffix - name);
++	if (!bflow->os_name)
++		return log_msg_ret("os", -ENOMEM);
++	bflow->os_name[0] = toupper(bflow->os_name[0]);
+ 
+ 	return 0;
+ }
 diff --git a/common/spl/Kconfig b/common/spl/Kconfig
 index 0618f42c9410aab275492e6c3d7d8d98c3e24199..907766f62828a7ba1fccecad0dab05ca760382b1 100644
 --- a/common/spl/Kconfig
@@ -30994,11 +31099,12 @@ index 0000000000000000000000000000000000000000..56e9d2c3ca30139c3bc61c4d086a8daa
 +CONFIG_CMD_EXT4_WRITE=y
 diff --git a/configs/radxa_cubie_a7z_defconfig b/configs/radxa_cubie_a7z_defconfig
 new file mode 100644
-index 0000000000000000000000000000000000000000..107a37f31c7653cb39354f27b09150fd17d58fcb
+index 0000000000000000000000000000000000000000..cfb20b16b8b39e5fb4535cb860c74351a5bdc2e2
 --- /dev/null
 +++ b/configs/radxa_cubie_a7z_defconfig
-@@ -0,0 +1,11 @@
+@@ -0,0 +1,12 @@
 +CONFIG_ARM=y
++CONFIG_INIT_SP_RELATIVE=y
 +CONFIG_ARCH_SUNXI=y
 +CONFIG_DEFAULT_DEVICE_TREE="allwinner/sun60i-a733-cubie-a7z"
 +CONFIG_MACH_SUN60I_A733=y
@@ -31009,6 +31115,77 @@ index 0000000000000000000000000000000000000000..107a37f31c7653cb39354f27b09150fd
 +CONFIG_CMD_EXT4_WRITE=y
 +CONFIG_ENV_IS_NOWHERE=y
 +CONFIG_SYS_I2C_MVTWSI=y
+diff --git a/doc/README.marvell b/doc/README.marvell
+index ea6a8df7019b0156ea8a3d392d3777bc71cf9ccd..6c6741f42aa3b67d7db5a96cbae22621881700c1 100644
+--- a/doc/README.marvell
++++ b/doc/README.marvell
+@@ -73,10 +73,9 @@ Permanent ethernet MAC address
+ 		# ...
+ 
+ 	MAC addresses 00:51:82:11:22:00, 00:51:82:11:22:01, 00:51:82:11:22:02, 00:51:82:11:22:03
+-	and F0:AD:4E:03:64:7F are default hardcoded values found in Marvell's and Armbian U-Boot
+-	forks and therefore *not* unique. Usage of static hardcoded MAC addresses should be avoided.
+-	When original address is lost (e.g. erased by Armbian boot scripts for EspressoBin) it is
+-	suggested to generate new random one.
++	and F0:AD:4E:03:64:7F are hardcoded defaults in some U-Boot forks.
++	These addresses are not unique. Avoid them.
++	If a boot script erases the original address, generate a random one.
+ 
+ 	After flashing new U-Boot version it is suggested to reset U-Boot env variables to default
+ 	and then set correct permanent ethernet MAC addresses.
+diff --git a/doc/develop/bootstd/script.rst b/doc/develop/bootstd/script.rst
+index 3b19c22726ff29dca1ccc7de147b876e630ea194..58f8678bbd03fc00595e2e79bf47f0758d2e0452 100644
+--- a/doc/develop/bootstd/script.rst
++++ b/doc/develop/bootstd/script.rst
+@@ -24,10 +24,9 @@ a bootflow if found. The bootmeth searches for "boot.scr.uimg" first, then
+ For SPI flash, a script is read from flash using the offset provided by the
+ "script_offset_f" environment variable.
+ 
+-Some attempt is made to identify the Operating System: so far this only detects
+-an `Armbian <https://www.armbian.com>`_
+-distro. For block devices, if a file called "boot.bmp" exists in the same
+-directory then it is used as the bootflow logo.
++A reference to ``<name>Env.txt`` in the script supplies the distribution name.
++The prefix must start with a letter and contain at most 32 alphanumeric characters.
++For block devices, the bootflow uses "boot.bmp" in the same directory as its logo.
+ 
+ When the bootflow is booted, the bootmeth sets these environment variables:
+ 
+diff --git a/doc/develop/expo.rst b/doc/develop/expo.rst
+index b94340e9a8d895fd6f6ff5d1e8bba42824cb0c90..ec55f908dd8fc1518c47d961696b147384c9b877 100644
+--- a/doc/develop/expo.rst
++++ b/doc/develop/expo.rst
+@@ -231,7 +231,7 @@ keys and enter::
+    UP and DOWN to choose, ENTER to select
+ 
+    mmc1           > 0  Fedora-Workstation-armhfp-31-1.9
+-   mmc3             1  Armbian
++   mmc3             1  Example
+ 
+ The popup mode allows multiple menus to be present in a scene. Each is shown
+ just as its title and label, as with the `CPU Speed` and `AC Power` menus here::
+diff --git a/doc/usage/cmd/bootflow.rst b/doc/usage/cmd/bootflow.rst
+index 01e7eff300b1bad259b3d9bd7477eb4141a7acb8..78603900180061427a27240c083e57ead7f82e18 100644
+--- a/doc/usage/cmd/bootflow.rst
++++ b/doc/usage/cmd/bootflow.rst
+@@ -693,7 +693,7 @@ This shows using a text menu to boot an OS::
+            1  mmc1        Fedora-Workstation-armhfp-31-1.9 (5.3.7-301.fc31.armv7hl)
+            2  mmc1        mmc1.bootdev.part_1
+            3  mmc4        mmc4.bootdev.whole
+-           4  mmc4        Armbian
++           4  mmc4        Example
+            5  mmc4        mmc4.bootdev.part_1
+            6  mmc5        mmc5.bootdev.whole
+            7  mmc5        ChromeOS
+@@ -706,7 +706,7 @@ This shows using a text menu to boot an OS::
+       >    1  mmc1        Fedora-Workstation-armhfp-31-1.9 (5.3.7-301.fc31.armv7hl)
+            2  mmc1        mmc1.bootdev.part_1
+            3  mmc4        mmc4.bootdev.whole
+-           4  mmc4        Armbian
++           4  mmc4        Example
+            5  mmc4        mmc4.bootdev.part_1
+            6  mmc5        mmc5.bootdev.whole
+            7  mmc5        ChromeOS
 diff --git a/drivers/adc/Kconfig b/drivers/adc/Kconfig
 index d5ef07954012683efa70a1e83ed0082271bb57d8..1bf96f75de2d83bcffee3c4be320c024a5b530aa 100644
 --- a/drivers/adc/Kconfig
@@ -33995,6 +34172,39 @@ index 0000000000000000000000000000000000000000..0a181e3239748a24deedd16f1b7dc6cd
 +#define RST_BUS_MODULE		13
 +
 +#endif /* _DT_BINDINGS_RST_SUN60IW2_R_CCU_H_ */
+diff --git a/dts/upstream/src/arm/allwinner/sun8i-h3-nanopi-r1.dts b/dts/upstream/src/arm/allwinner/sun8i-h3-nanopi-r1.dts
+index 870649760f7075c1de98036944e2402e5c3563d0..debfa9255887028b8ab5bf7a607ae6082656f8a4 100644
+--- a/dts/upstream/src/arm/allwinner/sun8i-h3-nanopi-r1.dts
++++ b/dts/upstream/src/arm/allwinner/sun8i-h3-nanopi-r1.dts
+@@ -1,6 +1,6 @@
+ // SPDX-License-Identifier: (GPL-2.0+ OR MIT)
+ /*
+- * Copyright (C) 2019 Igor Pecovnik <igor@armbian.com>
++ * Copyright (C) 2019 Igor Pecovnik
+  * Copyright (C) 2020 Jayantajit Gogoi <jayanta.gogoi525@gmail.com>
+  * Copyright (C) 2020 Yu-Tung Chang <mtwget@gmail.com>
+ */
+diff --git a/dts/upstream/src/arm/allwinner/sun8i-h3-orangepi-pc.dts b/dts/upstream/src/arm/allwinner/sun8i-h3-orangepi-pc.dts
+index b96e015f54eefb6a202c726b2031949f9b30f759..92fe5ed9b162138dc295bc5c262bab78a808f2fe 100644
+--- a/dts/upstream/src/arm/allwinner/sun8i-h3-orangepi-pc.dts
++++ b/dts/upstream/src/arm/allwinner/sun8i-h3-orangepi-pc.dts
+@@ -185,13 +185,9 @@
+ 		regulator-name = "vdd-cpux";
+ 		silergy,fixed-microvolt = <1200000>;
+ 		/*
+-		 * The datasheet uses 1.1V as the minimum value of VDD-CPUX,
+-		 * however both the Armbian DVFS table and the official one
+-		 * have operating points with voltage under 1.1V, and both
+-		 * DVFS table are known to work properly at the lowest
+-		 * operating point.
+-		 *
+-		 * Use 1.0V as the minimum voltage instead.
++		 * The datasheet specifies a 1.1 V minimum. Both the vendor
++		 * and community DVFS tables work at lower voltages.
++		 * Allow 1.0 V for the lowest operating point.
+ 		 */
+ 		regulator-min-microvolt = <1000000>;
+ 		regulator-max-microvolt = <1300000>;
 diff --git a/dts/upstream/src/arm64/allwinner/sun60i-a733-cubie-a7z.dts b/dts/upstream/src/arm64/allwinner/sun60i-a733-cubie-a7z.dts
 new file mode 100644
 index 0000000000000000000000000000000000000000..a274d476a07dbc942c5db52c9dea40d042628dc1
@@ -35288,3 +35498,96 @@ index 12b54c8dda4de3b292801bc23a241b9fc703bb00..6a23863ed2d88c7ae241a83a79a9b8c2
  
  #define SUNXI_GPC_NAND		2
  #define SUNXI_GPC_SPI0		3
+diff --git a/test/boot/bootflow.c b/test/boot/bootflow.c
+index 1cc137c97005f7250a643c3a342f773a8a25cd71..7d40bda3220ba2c6879ce1c2ae54e90133ebf381 100644
+--- a/test/boot/bootflow.c
++++ b/test/boot/bootflow.c
+@@ -706,7 +706,7 @@ static int scan_mmc_android_bootdev(struct unit_test_state *uts, const char *mmc
+ }
+ 
+ /**
+- * scan_mmc4_bootdev() - Set up the mmc4 bootdev so we can access a fake Armbian
++ * scan_mmc4_bootdev() - Set up mmc4 with a sample boot script
+  *
+  * @uts: Unit test state
+  * Returns 0 on success, -ve on failure
+@@ -736,7 +736,7 @@ static int bootflow_cmd_menu(struct unit_test_state *uts)
+ 	ut_asserteq(2, console_in_puts(prev));
+ 
+ 	ut_assertok(run_command("bootflow menu", 0));
+-	ut_assert_nextline("Selected: Armbian");
++	ut_assert_nextline("Selected: Example");
+ 	ut_assertnonnull(std->cur_bootflow);
+ 	ut_assert_console_end();
+ 
+@@ -780,7 +780,7 @@ static int bootflow_scan_menu(struct unit_test_state *uts)
+ 	ut_assert_nextlinen("--");
+ 	ut_assert_nextline("(2 bootflows, 2 valid)");
+ 
+-	ut_assert_nextline("Selected: Armbian");
++	ut_assert_nextline("Selected: Example");
+ 	ut_assertnonnull(std->cur_bootflow);
+ 	ut_assert_console_end();
+ 
+@@ -825,7 +825,7 @@ static int bootflow_scan_menu_boot(struct unit_test_state *uts)
+ 
+ 	ut_assert_skip_to_line("(2 bootflows, 2 valid)");
+ 
+-	ut_assert_nextline("Selected: Armbian");
++	ut_assert_nextline("Selected: Example");
+ 
+ 	if (gd->flags & GD_FLG_HUSH_OLD_PARSER) {
+ 		/*
+diff --git a/test/py/tests/bootstd/armbian.bmp.xz b/test/py/tests/bootstd/script.bmp.xz
+similarity index 100%
+rename from test/py/tests/bootstd/armbian.bmp.xz
+rename to test/py/tests/bootstd/script.bmp.xz
+diff --git a/test/py/tests/test_ut.py b/test/py/tests/test_ut.py
+index fa50c8008a589086dd7c66080f0c4fe9fc699fd7..a3ead5ea6b77cc81419fc567b66fff056f8124e7 100644
+--- a/test/py/tests/test_ut.py
++++ b/test/py/tests/test_ut.py
+@@ -42,14 +42,12 @@ def copy_partition(ubman, fsfile, outname):
+ 
+ def setup_bootmenu_image(ubman):
+     """Create a 20MB disk image with a single ext4 partition
+-
+-    This is modelled on Armbian 22.08 Jammy
+     """
+     mmc_dev = 4
+ 
+     script = '''# DO NOT EDIT THIS FILE
+ #
+-# Please edit /boot/armbianEnv.txt to set supported parameters
++# Please edit /boot/exampleEnv.txt to set supported parameters
+ #
+ 
+ setenv load_addr "0x9000000"
+@@ -65,8 +63,8 @@ setenv earlycon "off"
+ 
+ echo "Boot script loaded from ${devtype} ${devnum}"
+ 
+-if test -e ${devtype} ${devnum} ${prefix}armbianEnv.txt; then
+-	load ${devtype} ${devnum} ${load_addr} ${prefix}armbianEnv.txt
++if test -e ${devtype} ${devnum} ${prefix}exampleEnv.txt; then
++	load ${devtype} ${devnum} ${load_addr} ${prefix}exampleEnv.txt
+ 	env import -t ${load_addr} ${filesize}
+ fi
+ 
+@@ -75,7 +73,7 @@ if test "${logo}" = "disabled"; then setenv logo "logo.nologo"; fi
+ if test "${console}" = "display" || test "${console}" = "both"; then setenv consoleargs "console=tty1"; fi
+ if test "${console}" = "serial" || test "${console}" = "both"; then setenv consoleargs "console=ttyS2,1500000 ${consoleargs}"; fi
+ if test "${earlycon}" = "on"; then setenv consoleargs "earlycon ${consoleargs}"; fi
+-if test "${bootlogo}" = "true"; then setenv consoleargs "bootsplash.bootfile=bootsplash.armbian ${consoleargs}"; fi
++if test "${bootlogo}" = "true"; then setenv consoleargs "bootsplash.bootfile=bootsplash.example ${consoleargs}"; fi
+ 
+ # get PARTUUID of first partition on SD/eMMC the boot script was loaded from
+ if test "${devtype}" = "mmc"; then part uuid mmc ${devnum}:1 partuuid; fi
+@@ -131,7 +129,7 @@ booti ${kernel_addr_r} ${ramdisk_addr_r} ${fdt_addr_r}
+         print(script, file=outf)
+ 
+     infname = os.path.join(ubman.config.source_dir,
+-                            'test/py/tests/bootstd/armbian.bmp.xz')
++                            'test/py/tests/bootstd/script.bmp.xz')
+     bmp_file = os.path.join(bootdir, 'boot.bmp')
+     utils.run_and_log(
+         ubman,

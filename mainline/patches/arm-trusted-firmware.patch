@@ -279,7 +279,7 @@ index b00c7aefd27277079137295dfdc7d68fa300011e..db18cacce3433ed642f62f15e975e917
  
  func platform_mem_init
 diff --git a/plat/allwinner/common/sunxi_bl31_setup.c b/plat/allwinner/common/sunxi_bl31_setup.c
-index 605ace5f85c04a632e50efbe0a83f8bf9e1339fe..cb4ec6274501d1865e6658dcc88a72f9fe926cb4 100644
+index 605ace5f85c04a632e50efbe0a83f8bf9e1339fe..72c5cce51f084094b3c339826cf94eca15878227 100644
 --- a/plat/allwinner/common/sunxi_bl31_setup.c
 +++ b/plat/allwinner/common/sunxi_bl31_setup.c
 @@ -14,11 +14,11 @@
@@ -345,7 +345,19 @@ index 605ace5f85c04a632e50efbe0a83f8bf9e1339fe..cb4ec6274501d1865e6658dcc88a72f9
  }
  
  void bl31_early_platform_setup2(u_register_t arg0, u_register_t arg1,
-@@ -132,6 +154,12 @@ void bl31_platform_setup(void)
+@@ -84,6 +106,11 @@ void bl31_early_platform_setup2(u_register_t arg0, u_register_t arg1,
+ 	console_16550_register(SUNXI_UART0_BASE, SUNXI_UART0_CLK_IN_HZ,
+ 			       SUNXI_UART0_BAUDRATE, &console);
+ 
++#if USE_GIC_DRIVER == 3
++	/* BL31 probes the boot CPU before bl31_platform_setup(). */
++	gic_set_gicr_frames(sunxi_gicr_base_addrs);
++#endif
++
+ #ifdef BL32_BASE
+ 	/* Populate entry point information for BL32 */
+ 	SET_PARAM_HEAD(&bl32_image_ep_info, PARAM_EP, VERSION_1, 0);
+@@ -132,6 +159,12 @@ void bl31_platform_setup(void)
  	case SUNXI_SOC_R329:
  		soc_name = "R329";
  		break;
@@ -358,7 +370,7 @@ index 605ace5f85c04a632e50efbe0a83f8bf9e1339fe..cb4ec6274501d1865e6658dcc88a72f9
  	default:
  		soc_name = "unknown";
  		break;
-@@ -152,12 +180,6 @@ void bl31_platform_setup(void)
+@@ -152,12 +185,6 @@ void bl31_platform_setup(void)
  		NOTICE("BL31: No DTB found.\n");
  	}
  
@@ -371,17 +383,6 @@ index 605ace5f85c04a632e50efbe0a83f8bf9e1339fe..cb4ec6274501d1865e6658dcc88a72f9
  	sunxi_security_setup();
  
  	/*
-@@ -181,6 +203,10 @@ void bl31_platform_setup(void)
- 
- 	sunxi_pmic_setup(soc_id, fdt);
- 
-+#if USE_GIC_DRIVER == 3
-+	gic_set_gicr_frames(sunxi_gicr_base_addrs);
-+#endif
-+
- 	INFO("BL31: Platform setup done\n");
- }
- 
 diff --git a/plat/allwinner/common/sunxi_common.c b/plat/allwinner/common/sunxi_common.c
 index 1ed25535ecd9d007bfb169d5d65eb3a295496058..1e5103e0c3aac2f2642d61d59b4c591efd4b5e1e 100644
 --- a/plat/allwinner/common/sunxi_common.c
@@ -476,10 +477,10 @@ index 26087699b9d0f727b5d03662823cc772f2fc409f..8d3b60045917dde206a283093fed8312
  	/* Enable the watchdog with the shortest timeout (0.5 seconds) */
 diff --git a/plat/allwinner/common/sunxi_native_pm_ncat2.c b/plat/allwinner/common/sunxi_native_pm_ncat2.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..f2df0cd61983ee62349d79e137f0e63ad937b618
+index 0000000000000000000000000000000000000000..f63889868da9263b0a44c8e0534af264d3eafaca
 --- /dev/null
 +++ b/plat/allwinner/common/sunxi_native_pm_ncat2.c
-@@ -0,0 +1,117 @@
+@@ -0,0 +1,140 @@
 +/*
 + * Copyright (c) 2025, ARM Limited and Contributors. All rights reserved.
 + *
@@ -489,6 +490,7 @@ index 0000000000000000000000000000000000000000..f2df0cd61983ee62349d79e137f0e63a
 +#include <arch_helpers.h>
 +#include <common/debug.h>
 +#include <lib/mmio.h>
++#include <lib/mmio_poll.h>
 +#include <lib/psci/psci.h>
 +#include <lib/utils_def.h>
 +#include <plat/common/platform.h>
@@ -503,6 +505,9 @@ index 0000000000000000000000000000000000000000..f2df0cd61983ee62349d79e137f0e63a
 +#define HOTPLUG_CONTROL_REG(n)		(SUNXI_R_CPUCFG_BASE + 0x200 + (n) * 4)
 +#define HOTPLUG_POWERMODE_REG(n)	(SUNXI_R_CPUCFG_BASE + 0x220 + (n) * 4)
 +#define PPU_PWSR(n)			(SUNXI_R_CPUCFG_BASE + (n) * 0x1000 + 0x1008)
++
++#define PPU_STATE_MASK			U(0xf)
++#define PPU_TIMEOUT_US			U(10000)
 +
 +#define STATE_ON			8
 +#define STATE_OFF			0
@@ -521,25 +526,44 @@ index 0000000000000000000000000000000000000000..f2df0cd61983ee62349d79e137f0e63a
 +	mmio_setbits_32(HOTPLUG_CONTROL_REG(core), GIC_WAKEUP_DISABLE);
 +}
 +
++static int sunxi_wait_for_ppu(unsigned int core, unsigned int state)
++{
++	uint32_t status;
++
++	/* The cluster occupies PPU 0. Core PPUs start at index 1. */
++	if (mmio_read_32_poll_timeout(PPU_PWSR(core + 1U), status,
++				      (status & PPU_STATE_MASK) == state,
++				      PPU_TIMEOUT_US) != 0) {
++		ERROR("PSCI: CPU%u PPU timeout, target %u, status 0x%x\n",
++		      core, state, status);
++		return PSCI_E_INTERN_FAIL;
++	}
++
++	return PSCI_E_SUCCESS;
++}
++
 +static int sunxi_pwr_domain_on(u_register_t mpidr)
 +{
 +	unsigned int core = MPIDR_AFFLVL1_VAL(mpidr);
++	int ret;
 +
 +	mmio_setbits_32(SUNXI_CPU_INITARCH_REG(core), SUNXI_CPU_INITARCH_AA64);
 +
-+	while ((mmio_read_32(PPU_PWSR(core + 1)) & 0xf) != STATE_OFF)
-+		;
++	ret = sunxi_wait_for_ppu(core, STATE_OFF);
++	if (ret != PSCI_E_SUCCESS) {
++		return ret;
++	}
 +
 +	mmio_setbits_32(HOTPLUG_POWERMODE_REG(core), POWER_ON);
 +	mmio_setbits_32(HOTPLUG_CONTROL_REG(core), HOTPLUG_EN);
 +
-+	while ((mmio_read_32(PPU_PWSR(core + 1)) & 0xf) != STATE_ON)
-+		;
++	ret = sunxi_wait_for_ppu(core, STATE_ON);
 +
++	/* Withdraw the request even when the PPU does not respond. */
 +	mmio_clrbits_32(HOTPLUG_CONTROL_REG(core), HOTPLUG_EN);
 +	mmio_clrbits_32(HOTPLUG_POWERMODE_REG(core), POWER_ON);
 +
-+	return PSCI_E_SUCCESS;
++	return ret;
 +}
 +
 +static void sunxi_pwr_domain_off(const psci_power_state_t *target_state)
@@ -1110,10 +1134,10 @@ index 0000000000000000000000000000000000000000..a48e5a4833aab45ef7946c318f5fe5f6
 +#endif /* SUNXI_SPC_H */
 diff --git a/plat/allwinner/sun60i_a733/platform.mk b/plat/allwinner/sun60i_a733/platform.mk
 new file mode 100644
-index 0000000000000000000000000000000000000000..b94e5898d26cdf49a17060afaf13b657566495d0
+index 0000000000000000000000000000000000000000..318ce04d71f1b9921341649e506cf6e24d20e2c0
 --- /dev/null
 +++ b/plat/allwinner/sun60i_a733/platform.mk
-@@ -0,0 +1,47 @@
+@@ -0,0 +1,50 @@
 +#
 +# Copyright (c) 2026, ARM Limited and Contributors. All rights reserved.
 +#
@@ -1150,6 +1174,9 @@ index 0000000000000000000000000000000000000000..b94e5898d26cdf49a17060afaf13b657
 +ERRATA_A76_1791580	:=	1
 +ERRATA_A76_1868343	:=	1
 +ERRATA_A76_1946160	:=	1
++ERRATA_A76_2356586	:=	1
++ERRATA_A76_2743102	:=	1
++ERRATA_A76_3888013	:=	1
 +
 +# The Cortex-A76 has no 32-bit state to save
 +CTX_INCLUDE_AARCH32_REGS	:=	0
