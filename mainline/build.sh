@@ -38,8 +38,10 @@ mkdir -p "$out"
     make -j"$jobs" INSTALL_MOD_PATH="$out/modules" INSTALL_MOD_STRIP=1 modules_install
     cp arch/arm64/boot/{Image,dts/allwinner/sun60i-a733-cubie-a7z.dtb} "$out/"
     cp .config "$out/config-$release"
-    for module in imagination/powervr etnaviv/etnaviv; do
-        test -s "$out/modules/lib/modules/$release/kernel/drivers/gpu/drm/$module.ko"
+    for module in gpu/drm/imagination/powervr gpu/drm/etnaviv/etnaviv \
+                  staging/media/sunxi/cedrus/sunxi-cedrus \
+                  staging/media/sunxi/cedrus/encoder/sunxi-cedrus-enc; do
+        test -s "$out/modules/lib/modules/$release/kernel/drivers/$module.ko"
     done
     tar -C "$out/modules" --exclude="lib/modules/$release/build" -cJf "$out/modules.tar.xz" "lib/modules/$release"
 )
@@ -47,7 +49,7 @@ python3 -B "$here/pack.py" "$work" "$work/vendor"
 cp "$here"/{extlinux.conf,revisions} "$out/"
 (
     cd "$out"
-    sha256sum Image *.dtb boot0_*.bin boot_package.fex boot-area.bin bl31-*.bin u-boot.bin \
+    sha256sum -- Image *.dtb boot0_*.bin boot_package.fex boot-area.bin bl31-*.bin u-boot.bin \
         modules.tar.xz extlinux.conf revisions config-7.3.0-a733 >SHA256SUMS
     sha256sum -c SHA256SUMS
 )

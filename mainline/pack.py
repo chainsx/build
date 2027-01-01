@@ -53,8 +53,36 @@ def check_dt(file, linux=False):
     if linux:
         fdt(file, mmc, "sd-uhs-sdr104")
         fdt(file, mmc, "vqmmc-supply", "x")
-        for name in ("gpu@1800000", "npu@3600000", "usb@4200000", "usb@4200400"):
+        for name in ("usb@4200000", "usb@4200400"):
             require(fdt(file, "/soc@0/" + name, "status") == "okay", name + " disabled")
+        check_accelerators(file)
+
+
+def check_accelerators(file):
+    ccu = fdt(file, "/soc@0/clock-controller@2002000", "phandle", "u")
+    pd = fdt(file, "/soc@0/power-controller@7060000", "phandle", "u")
+    # IDs from the A733 CCU, reset and PCK-600 bindings.
+    engines = (
+        ("gpu@1800000", "img,img-rogue", [132, 77, 133], [31], [5, 6], None),
+        ("npu@3600000", "vivante,gc", [78, 130, 131], [27, 28, 29, 30], [4], 39),
+        ("video-codec@1c0e000", "allwinner,sun60i-a733-video-engine",
+         [126, 124, 93, 59, 76], [24], [2], 33),
+        ("video-codec@1c10000", "allwinner,sun60i-a733-video-engine-enc",
+         [125, 123, 85, 60, 75], [23], [3], 34),
+    )
+    for name, compatible, clocks, resets, domains, pll in engines:
+        node = "/soc@0/" + name
+        require(fdt(file, node, "status") == "okay", name + " disabled")
+        require(compatible in fdt(file, node, "compatible").split(), "wrong driver for " + name)
+        for prop, provider, ids in (("clocks", ccu, clocks), ("resets", ccu, resets),
+                                    ("power-domains", pd, domains)):
+            expected = " ".join(f"{provider} {idx}" for idx in ids)
+            require(fdt(file, node, prop, "u") == expected, f"wrong {prop} for {name}")
+        if pll is not None:
+            require(fdt(file, node, "assigned-clock-parents", "u") == f"{ccu} {pll}",
+                    "wrong PLL for " + name)
+    require(fdt(file, "/soc@0/npu@3600000", "assigned-clock-rates", "u") == "492000000",
+            "wrong NPU rate for the shared rail")
 
 
 def pack(work, vendor):

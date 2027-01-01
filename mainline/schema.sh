@@ -7,6 +7,7 @@ trap 'unlink "$tmp/schema.json" 2>/dev/null || true; unlink "$tmp/report" 2>/dev
 (
     cd Documentation/devicetree/bindings
     dt-doc-validate arm/sunxi.yaml clock/allwinner,sun60i-a733-serdes-ccu.yaml \
+        gpu/vivante,gc.yaml media/allwinner,sun60i-a733-video-engine.yaml \
         pinctrl/allwinner,sun55i-a523-pinctrl.yaml pci/snps,dw-pcie-common.yaml \
         phy/allwinner,sun50i-a64-usb-phy.yaml
 )

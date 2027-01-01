@@ -3778,3 +3778,117 @@ Author: chainsx <i@chainsx.cn>
 Date: 2027-01-01T04:11:36+08:00
 
     arm64: dts: allwinner: keep the Cubie A7A fan PWM on the SoC bus
+
+commit 1df27e522eef9bb733cb9a458c3072609ea6deb7
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-01T23:54:23+08:00
+
+    drm/imagination: Declare firmware for the A733 BXM-4-64
+
+    The driver accepts BVNC 36.56.104.183. Include its firmware in
+    module metadata so initramfs generators can find it.
+
+    Signed-off-by: chainsx <i@chainsx.cn>
+
+commit c4b52e38100cbdbee9042325c80a471032676c4c
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-01T23:54:23+08:00
+
+    arm64: dts: allwinner: Keep the Cubie A7Z GPU rail on
+
+    The GPU domains need DCDC4 before PowerVR probes. Keep the rail on
+    and account for the AXP318W voltage ramp during frequency changes.
+    Use the same ramp rate as the Cubie A7A.
+
+    Signed-off-by: chainsx <i@chainsx.cn>
+
+commit 495050cae0fb82d26c30aa19cd32e675e96d3b2b
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-02T00:16:12+08:00
+
+    dt-bindings: gpu: vivante,gc: Allow four resets for the A733 NPU
+
+    The VIP9000 needs a separate reset for its SRAM.
+
+    Signed-off-by: chainsx <i@chainsx.cn>
+
+commit d96512efb1b9c6f65259d42ad747c86154ff81b9
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-02T00:16:12+08:00
+
+    dt-bindings: media: Add Allwinner A733 video engines
+
+    The decoder and encoder have separate power domains, resets and
+    master gates. Describe both register blocks.
+
+    Signed-off-by: chainsx <i@chainsx.cn>
+
+commit ed3657936e4f0e2ba7dee60ba49f8408f89a6b1e
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-02T00:16:13+08:00
+
+    clk: sunxi-ng: a733: Keep the NPU and video clocks on their PLLs
+
+    Enable the NPU AHB gate before the register clock. Keep the
+    assigned parents when video and NPU drivers request a new rate.
+
+    Signed-off-by: chainsx <i@chainsx.cn>
+
+commit 7f6e30f3041e7b6b50d264a407f787c51c5700ee
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-02T00:16:13+08:00
+
+    drm/etnaviv: Support the A733 VIP9000 page directory mode
+
+    Adapt the VIP9000 support and KUnit tests from Tim Michals.
+    Limit the page directory and command stream changes to revision
+    0x9202. Wait for the NPU in the IRQ thread before signalling fences.
+    Drain outstanding work before resetting on a context switch.
+
+    Link: https://github.com/tcmichals/linux-cubie/tree/149ad005203c8318e0506c7e5479aea58b39c418
+    Signed-off-by: chainsx <i@chainsx.cn>
+
+commit 1c786b90af328e8db0fad3e5335e081c0cfc1e41
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-02T00:16:13+08:00
+
+    media: cedrus: Add the A733 video decoder
+
+    The decoder has dedicated SRAM. Enable the master gates during
+    runtime resume and expose H.264 and HEVC decoding.
+
+    Signed-off-by: chainsx <i@chainsx.cn>
+
+commit 325612eedbdb48f8e6215a4f64d9f0864f519e05
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-02T00:16:14+08:00
+
+    media: cedrus: Add a stateful H.264 and HEVC encoder for A733
+
+    Adapt the Bootlin encoder by Paul Kocialkowski and the A733 work
+    by Tim Michals. Register a separate V4L2 memory-to-memory device
+    for the encoder. Accept NV12 input and validate output buffers.
+
+    Link: https://github.com/tcmichals/linux-cubie/tree/149ad005203c8318e0506c7e5479aea58b39c418
+    Signed-off-by: chainsx <i@chainsx.cn>
+
+commit e63888ce279d0d78254de9509b47b5a15760c0ae
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-02T00:16:14+08:00
+
+    arm64: dts: allwinner: Enable A733 video engines and NPU on Cubie A7Z
+
+    Connect both video engines and the NPU SRAM reset. Select 492 MHz
+    for the NPU to stay within the shared 800 mV supply budget.
+
+    Signed-off-by: chainsx <i@chainsx.cn>
+
+commit 0cfc2091f14928e8816e17f4f8f0e6818bfd3bcb
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-02T00:16:14+08:00
+
+    arm64: defconfig: Build Cedrus decoder and A733 encoder modules
+
+    Expose both video engines on the Cubie A7Z.
+
+    Signed-off-by: chainsx <i@chainsx.cn>
