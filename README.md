@@ -1,158 +1,18 @@
-<h2 align="center">
-  <a href=#><img src="https://raw.githubusercontent.com/armbian/.github/master/profile/logosmall.png" alt="Armbian logo"></a>
-  <br><br>
-</h2>
+# Armbian for Radxa Cubie A7Z
 
-# Armbian Linux Build Framework
+Build a minimal Debian 13 image for the Allwinner A733 from the `a733` branch.
 
-## Purpose of This Repository
-
-The **Armbian Linux build framework** builds customizable OS images based on **Debian** or **Ubuntu** for **single-board computers (SBCs)** and other embedded devices. It assembles the kernel, bootloader, firmware, device trees and root filesystem into a reproducible image, with per-board and per-family configuration.
-
-> **Looking for prebuilt images?** Use [Armbian Imager](https://github.com/armbian/imager/releases) — the easiest way to download and flash Armbian to an SD card or USB drive. Available for Linux, macOS and Windows.
-
-## Quick Start
-
-```bash
-git clone https://github.com/armbian/build
-cd build
-./compile.sh
+```sh
+./compile.sh build BOARD=radxa-cubie-a7z BRANCH=vendor RELEASE=trixie \
+    BUILD_MINIMAL=yes BUILD_DESKTOP=no KERNEL_CONFIGURE=no
 ```
 
-<a href="#armbian-linux-build-framework"><img src=".github/README.gif" alt="Build demonstration" width="100%"></a>
+| Select | Bootloader and kernel | A7Z status |
+| --- | --- | --- |
+| `BRANCH=vendor` | [U-Boot 2018.07](https://github.com/chainsx/u-boot-sun60i/tree/main) and [Linux 6.6](https://github.com/chainsx/linux-sun55iw3-vendor/tree/linux-6.6) | Booted from SD on hardware |
+| `BRANCH=edge` | [U-Boot 2026.10](https://github.com/chainsx/u-boot-sunxi/tree/main), [TF-A](https://github.com/chainsx/arm-trusted-firmware-sunxi/tree/main) and [Linux 7.3](https://github.com/chainsx/linux-sunxi-mainline/tree/main) | SD image passed offline checks only |
 
-The entrypoint `compile.sh` sources `lib/single.sh` and dispatches into the framework in `lib/`. Build-time options can be passed on the command line, for example:
+Find images in `output/images/`. The edge build uses vendor BOOT0 and SCP firmware for the LPDDR4 board.
+Use `vendor` for UFS boot and the [GPU and NPU packages](https://github.com/chainsx/a733-userspace/tree/main).
 
-```bash
-./compile.sh BOARD=orangepi5 BRANCH=current RELEASE=trixie BUILD_MINIMAL=yes KERNEL_CONFIGURE=no
-```
-
-## Build Host Requirements
-
-### Hardware
-
-- **RAM:** ≥ 8 GB (less with `KERNEL_BTF=no`)
-- **Disk:** ~50 GB free space
-- **Architecture:** x86_64, aarch64 or riscv64
-
-### Operating System
-
-- **Native builds:** Armbian / Debian 13 (Trixie)
-- **Containerized:** any Docker-capable Linux
-- **Windows:** WSL2 with Armbian / Debian 13 (Trixie)
-
-### Software
-
-- Superuser privileges (`sudo` or root)
-- An up-to-date host (outdated Docker or other tooling can cause failures)
-
-## Repository Layout
-
-| Path | Contents |
-|:--|:--|
-| `compile.sh` | Build entrypoint; sources `lib/single.sh` and invokes the CLI |
-| `lib/` | Core build framework |
-| `config/` | Board, CLI and distribution configuration |
-| `config/boards/` | One file per board; the extension marks its support status (see below) |
-| `config/cli/` | CLI package selections per release |
-| `config/distributions/` | Debian/Ubuntu distribution status and base definitions |
-| `config/its/` | Image Tree Source files for FIT image builds |
-| `patch/` | Kernel, U-Boot and ATF patch sets organized by family/version |
-| `packages/` | In-tree package sources, blobs and BSP material |
-| `extensions/` | Optional build extensions enabled via `ENABLE_EXTENSIONS=` |
-| `tools/` | Developer helpers (`mk_format_patch`, `unifying_configs`) |
-| `action.yml` | GitHub composite action definition ("Rebuild Armbian") |
-
-### Board config extensions
-
-Files under `config/boards/` use an extension that signals support status:
-
-| Extension | Meaning |
-|:--|:--|
-| `.conf` | Standard board configuration |
-| `.csc` | Community maintained / unstable (no active Armbian maintainer) |
-| `.wip` | Work in progress |
-| `.eos` | End of life |
-| `.tvb` | TV box, community supported (no Armbian maintainer) |
-
-See [`config/boards/README.md`](config/boards/README.md) for the full list of per-board variables (e.g. `BOARD_NAME`, `BOARD_VENDOR`, `BOARDFAMILY`, `BOOTCONFIG`, `KERNEL_TARGET`, `SERIALCON`, `MODULES`, `DEFAULT_OVERLAYS`).
-
-## Built With
-
-- **Bash** — build framework in `lib/`, entrypoint `compile.sh`, board/family config files and most of `extensions/`
-- **Python** — developer and build helpers invoked by the framework (e.g. `mkbootarea.py` under `packages/blobs/`)
-- **Make / Kbuild** — kernel and U-Boot build systems invoked by the framework; overlay `Makefile`s under `patch/kernel/archive/*/overlay/`; in-tree C helpers such as `packages/bsp/boardcon-em3588/rtk_hciattach/`
-- **Device Tree Source** (`.dts` / `.dtsi` / `.dtso`) — board and overlay sources carried under `patch/`
-- **GitHub Actions** (YAML) — repository automation under `.github/workflows/`
-- **Patch series** — thousands of `*.patch` files under `patch/` applied to kernel, U-Boot and ATF trees
-
-## Continuous Integration
-
-Repository automation (board/maintainer data sync, labeling, security scanning, artifact builds, mirroring, etc.) lives in `.github/workflows/`. For a live overview of workflow runs and status, see:
-
-👉 **[CI overview for `armbian/build`](https://actions.armbian.com/?repo=build)**
-
-`armbian-config` handles the self-hosted runner setup.
-
-## Using the GitHub Action
-
-This repository publishes a composite action (`action.yml`, "Rebuild Armbian") that can be consumed from other workflows to build an image or a kernel.
-
-| Input | Required | Default |
-|:--|:--|:--|
-| `armbian_token` | yes | — |
-| `armbian_target` | no | `kernel` |
-| `armbian_board` | no | `uefi-x86` |
-| `armbian_branch` | no | `main` |
-| `armbian_kernel_branch` | no | `current` |
-| `armbian_release` | no | `noble` |
-| `armbian_ui` | no | `minimal` |
-| `armbian_compress` | no | `sha,img,xz` |
-| `armbian_extensions` | no | *(empty)* |
-| `armbian_artifacts` | no | `build/output/images/` |
-
-See `action.yml` for the full input list (versioning, signing, publishing and release-metadata options).
-
-## Contributing
-
-Contributions are welcome. See [`CONTRIBUTING.md`](CONTRIBUTING.md) for how to report issues, how to prepare patches (including the `./compile.sh CREATE_PATCHES="yes"` flow) and the PR / labeling conventions. The `.github/labels.yml` file is the source of truth for labels.
-
-## Resources
-
-- **[Documentation](https://docs.armbian.com/Developer-Guide_Overview/)** — building, configuring and customizing
-- **[Website](https://www.armbian.com)** — news, features and supported boards
-- **[Blog](https://blog.armbian.com)** — development updates and technical articles
-- **[Forums](https://forum.armbian.com)** — community support and discussion
-
-## Support
-
-### Community Forums
-
-👉 [forum.armbian.com](https://forum.armbian.com)
-
-### Real-time chat
-
-👉 [Community chat (IRC / Discord)](https://docs.armbian.com/Community_IRC/)
-
-### Paid consultation
-
-For commercial projects, guaranteed response times, or advanced needs, paid support is available from Armbian maintainers.
-👉 [Contact us](https://www.armbian.com/contact)
-
-## Contributors
-
-Thank you to everyone who has contributed to Armbian.
-
-<a href="https://github.com/armbian/build/graphs/contributors">
-  <img alt="Contributors" src="https://contrib.rocks/image?repo=armbian/build" />
-</a>
-
-See also [`CREDITS.md`](CREDITS.md).
-
-## Armbian Partners
-
-Our [partnership program](https://forum.armbian.com/subscriptions) supports Armbian's development and community. Learn more about [our Partners](https://armbian.com/partners).
-
-## License
-
-Released under the **GNU General Public License v2.0**. See [`LICENSE`](LICENSE) for the full text.
+[A7Z build and verification](mainline/README.md) · [Armbian build guide](ARMBIAN.md) · [License](LICENSE)
