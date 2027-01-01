@@ -20,6 +20,19 @@ The image writes BOOT0 at 128 KiB and TOC1 at 12 MiB.
 BL31 starts at 0x48001000 after the monitor header. U-Boot starts at 0x4a000000.
 The SD bus supports four-bit UHS SDR104 at 200 MHz.
 
+## Edge drivers
+
+| Device | Kernel module | Interface |
+| --- | --- | --- |
+| BXM-4-64 GPU | `powervr` | PowerVR DRM |
+| VIP9000 NPU | `etnaviv` | Etnaviv DRM |
+| Video decoder | `sunxi-cedrus` | V4L2 requests for H.264 and HEVC |
+| Video encoder | `sunxi-cedrus-enc` | Stateful V4L2 with NV12 input and H.264 or HEVC output |
+
+The Armbian image reserves 128 MiB of CMA for video buffers.
+The GPU needs `powervr/rogue_36.56.104.183_v1.fw` under `/lib/firmware`.
+Use the vendor kernel for libraries that require `pvrsrvkm` or `galcore`.
+
 ## Offline checks
 
 Run `./mainline/verify-a7z-branches.sh` to check branch selection and Git cache isolation.
@@ -34,8 +47,11 @@ Pass an uncompressed vendor or edge image and its matching U-Boot package.
 Install e2fsprogs, fdisk, initramfs-tools-core, device-tree-compiler, kmod and Python 3.
 Allow space for a temporary copy of the root partition.
 The check reads the boot sectors, filesystem, UUID, kernel, DTBs and initramfs.
-It checks Extlinux and driver versions on vendor, or the boot script on edge.
-Both Debian 13 minimal images passed. Hardware boot validation of edge remains pending.
+It checks Extlinux and driver versions on vendor.
+On edge, it also checks the boot script, accelerator modules, clocks, resets, power domains and GPU firmware.
+QEMU booted the edge kernel and initramfs to a Debian 13 login.
+Virtual devices passed V4L2 format and buffer tests.
+Boot and acceleration on A7Z hardware remain untested.
 
 ## Standalone build
 
