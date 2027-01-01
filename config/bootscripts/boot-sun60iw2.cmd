@@ -3,8 +3,8 @@
 # Please edit /boot/armbianEnv.txt to set supported parameters
 #
 # Adapted for Armbian from orangepi-build's boot-sun60iw2.cmd.
-# BRANCH=vendor keeps the BSP U-Boot layout. BRANCH=edge avoids BL31 at
-# 0x48000000 and U-Boot text at 0x4a000000.
+# BRANCH=vendor keeps the BSP U-Boot layout. BRANCH=edge uses the mainline
+# U-Boot/TF-A layout, with BL31 reserved at 0x48000000.
 
 # The kernel zone is common to both branches.
 setenv kernel_addr_r "0x41000000"

@@ -2,6 +2,11 @@
 # @description Install the Radxa USB Wi-Fi, Bluetooth and IMG BXM GPU drivers for Cubie A7 boards.
 
 function post_install_kernel_debs__radxa_cubie_drivers() {
+	# These packages contain vendor pvrsrvkm and AIC8800 modules built only for
+	# the BSP kernel. Mainline uses the in-tree DRM stack and must not install
+	# modules with a mismatched vermagic.
+	[[ "${BRANCH:-vendor}" == "vendor" ]] || return 0
+
 	local wifi_version="5.0+git20260123.5f7be68d-12" gpu_version="1.4.9-1"
 	local img_commit="43fe44a304e8c06c6275769c4731ff82265325a7"
 	local cache="${SRC}/cache/radxa-cubie" package version repo deb url tmp
