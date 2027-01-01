@@ -1,0 +1,694 @@
+commit 956f9acf7925c7461c788462697abf296438929f
+Author: Da Xue <da@libre.computer>
+Date: 2022-07-21T18:08:21-04:00
+
+    mmc: increase stabilization delay from 1ms to 20ms
+
+    Some users experienced problems booting u-boot from SPL hanging here:
+
+    Trying to boot from MMC1 or Trying to boot from MMC2
+
+    This seems to occur with both MicroSD and eMMC modules on ALL-H3-CC.
+    Increasing the delay after mmc reset fixes these boot problems.
+    Some MicroSD cards are impacted more than others so it is possible that
+    MicroSD internals need time to stabilize. Below is some failure data.
+
+    sandisk ultra   64gb 9/20 with 1ms,  20/20 with 10ms
+    sandisk ultra   16gb 2/20 with 1ms,  20/20 with 10ms
+    sandisk extreme 16gb 6/20 with 10ms, 20/20 with 20ms
+
+    A quick comparison of schematics show series resistors for ESD
+    protection on the MicroSD GPIOs not present on all H3/H5 boards.
+    It is not known if this is related to the issue.
+
+    This patch adds a fixed 20ms delay to mmc init to mitigate the problem.
+    If boot time optimization is required and the platform does not require
+    the delay. The delay can be replaced with:
+
+    writel(SUNXI_MMC_GCTRL_RESET, &priv->reg->gctrl);
+    if (wait_for_bit_le32( &priv->reg->gctrl,
+    SUNXI_MMC_GCTRL_RESET, false, 20, false)) {
+    printf("%s: Timeout\n", __func__);
+    return -ETIMEDOUT;
+    }
+
+    Signed-off-by: Da Xue <da@libre.computer>
+
+commit 0cd73ab5f1a1fd134eebb4a366234b9521db6e48
+Author: Armbian Build Framework <build@armbian.com>
+Date: 2026-07-16T20:15:00Z
+
+    board: sunxi: Enable CLDO3 for MMC power on A523
+
+    Enable CLDO3 regulator to provide power to MMC/SD card on A523 boards.
+
+    Signed-off-by: Armbian Build Framework <build@armbian.com>
+    Signed-off-by: Juan Sanchez Fuentes <juanesf91@gmail.com>
+    Assisted-by: opencode:big-pickle
+
+commit 0bf7330c929e6e22be3a7b234444d5e3f858005d
+Author: rengaomin <rengaomin@allwinnertech.com>
+Date: 2026-08-15T19:51:51+10:00
+
+    dt-bindings: clock: Add Allwinner A733 CCU and PRCM CCU bindings
+
+    Add clock and reset binding headers for the Allwinner A733 / T736 (sun60iw2)
+    main CCU and PRCM R-CCU.
+
+    These bindings are imported from Allwinner's Linux BSP tree.
+
+    Signed-off-by: rengaomin <rengaomin@allwinnertech.com>
+    Signed-off-by: Alastair D'Silva <alastair@d-silva.org>
+    Assisted-by: Antigravity <antigravity@google.com>
+
+commit 6dff0895d3a51f000a8980169d75723b7503a969
+Author: Alastair D'Silva <alastair@d-silva.org>
+Date: 2026-08-15T20:21:11+10:00
+
+    sunxi: Add Allwinner A733 SoC support
+
+    Add baseline SoC support for the Allwinner A733 / T736 (sun60iw2) SoC.
+    The A733 belongs to the NCAT2 generation, featuring ARMv8 cores,
+    new CCU / PIO architecture, DW-based LPDDR5 memory controller,
+    and Synopsys DWC Ethernet QoS GMAC.
+
+    This implementation builds upon the NCAT2 SoC infrastructure introduced
+    for the Allwinner A523 by Andre Przywara and Jernej Skrabec, extending
+    it with A733-specific register base addresses, RVBAR address (0x08001004),
+    BL31 base, early UART0 pinmux on PB0/PB1, and DRAM controller bindings.
+
+    - Introduce CONFIG_MACH_SUN60I_A733 and CONFIG_DRAM_SUN60I_A733
+    - Add base register offsets in cpu_sunxi_ncat2.h
+    - Add UART0 pinmux definitions in sunxi_gpio.h and board.c
+    - Add DRAM controller build rules and timings
+    - Add clock initialization in clock_sun50i_h6.c
+
+    Signed-off-by: Alastair D'Silva <alastair@d-silva.org>
+    Assisted-by: Antigravity <antigravity@google.com>
+
+commit d0fcdd51fe8f00e188a8e238cf24483576450786
+Author: Alastair D'Silva <alastair@d-silva.org>
+Date: 2026-08-15T20:21:11+10:00
+
+    pinctrl: sunxi: Add Allwinner A733 and R-PIO pin controller support
+
+    Add pin controller descriptors and functions for the Allwinner A733 / T736
+    main PIO (GPIO A-K) and power domain R-PIO (GPIO L, M).
+
+    Extends pinctrl-sunxi.c with pin function mappings based on Allwinner A733
+    hardware pin multiplexing specifications.
+
+    Signed-off-by: Alastair D'Silva <alastair@d-silva.org>
+    Assisted-by: Antigravity <antigravity@google.com>
+
+commit 3f605e232a5bd8509c5bca6bc776259493c5e0a2
+Author: Alastair D'Silva <alastair@d-silva.org>
+Date: 2026-08-15T20:21:11+10:00
+
+    clk: sunxi: Add Allwinner A733 CCU and R-CCU clock drivers
+
+    Add clock gate and reset control definitions for the main CCU and R-CCU
+    on Allwinner A733 / T736 (sun60iw2).
+
+    Follows the driver model established in clk_a523.c by Andre Przywara,
+    with gate and reset register offsets ported from Allwinner's BSP
+    ccu-sun60iw2.c driver.
+
+    Signed-off-by: Alastair D'Silva <alastair@d-silva.org>
+    Assisted-by: Antigravity <antigravity@google.com>
+
+commit 4a8f4ed7e8cf2cb0197b30e58901c93a5b6c2eb7
+Author: Alastair D'Silva <alastair@d-silva.org>
+Date: 2026-08-15T20:21:11+10:00
+
+    mmc: sunxi: Support Allwinner A733 MMC clock divider and 8-bit bus
+
+    Allwinner A733 shares the NCAT2 MMC clock divider architecture introduced
+    on the A523 by Andre Przywara, requiring explicit divider adjustment and
+    non-shifted N divider factors.
+
+    Enable CONFIG_MACH_SUN60I_A733 for NCAT2 clock divider handling and
+    8-bit bus width support on MMC2 (eMMC).
+
+    Signed-off-by: Alastair D'Silva <alastair@d-silva.org>
+    Assisted-by: Antigravity <antigravity@google.com>
+
+commit 31e33a7c83b5d7fd91c2f425f2a095f4874d86bd
+Author: Alastair D'Silva <alastair@d-silva.org>
+Date: 2026-08-15T20:21:11+10:00
+
+    arm64: dts: allwinner: Add Allwinner A733 and Orange Pi 4 Pro devicetree
+
+    Add devicetree for Allwinner A733 SoC and Xunlong Orange Pi 4 Pro single board computer.
+    Includes CPU nodes (4x Cortex-A55, 4x Cortex-A76), GIC-400, CCU, R-CCU, PIO,
+    R-PIO, UART0, MMC0 (microSD), MMC2 (eMMC), R_I2C0 (AXP8191 PMIC), and GMAC0
+    (Motorcomm YT8531 RGMII PHY).
+
+    The devicetree structure follows the upstream sun55i-a523.dtsi /
+    sun55i-t527-orangepi-4a.dts convention by Andre Przywara and Chen-Yu Tsai,
+    adapted with A733 hardware peripheral memory maps from Allwinner's BSP.
+
+    Signed-off-by: Alastair D'Silva <alastair@d-silva.org>
+    Assisted-by: Antigravity <antigravity@google.com>
+
+commit 556a128579e10deb10306b250803632fddfbb0f6
+Author: Alastair D'Silva <alastair@d-silva.org>
+Date: 2026-08-15T20:21:12+10:00
+
+    configs: sunxi: Add defconfig for Orange Pi 4 Pro
+
+    Add defconfig for Xunlong Orange Pi 4 Pro based on Allwinner A733 SoC.
+    Enables LPDDR4 DRAM, MMC0/MMC2, DWC ETH QOS with YT8531 PHY, UART0,
+    R_I2C PMIC, and USB EHCI/OHCI.
+
+    Follows the upstream orangepi_4a_defconfig pattern by Andre Przywara.
+
+    Signed-off-by: Alastair D'Silva <alastair@d-silva.org>
+    Assisted-by: Antigravity <antigravity@google.com>
+
+commit a1fb352420c0a72c274a93331b974fecc0a621d9
+Author: Alastair D'Silva <alastair@d-silva.org>
+Date: 2026-09-05T15:35:54+10:00
+
+    sunxi: a733: Add PCIe DW and NVMe support alongside USB3 xHCI
+
+commit 79389e2af02673fbeee7ee7c8ca9044465bc7e94
+Author: Alastair D'Silva <alastair@d-silva.org>
+Date: 2026-09-08T11:02:08+10:00
+
+    clk: sunxi: a733: Fix CCU base address to 0x02002000 and enable peripheral clocks
+
+    The Allwinner A733 (sun60iw2) CCU block is physically located at
+    0x02002000 (size 0x2000), rather than the legacy A523 0x02001000 base.
+    Update the CCU device tree node to reflect the correct base address.
+
+    In addition, add gates and resets for THS, GPADC, LRADC, CE, and SPI0/1
+    in clk_a733.c, and R_PWM in clk_a733_r.c.
+
+    Signed-off-by: Alastair D'Silva <alastair@d-silva.org>
+    Assisted-by: Antigravity <antigravity@google.com>
+
+commit f64bfad51c3e0a043172037b287191eb60c61011
+Author: Alastair D'Silva <alastair@d-silva.org>
+Date: 2026-09-08T11:02:09+10:00
+
+    power: pmic: axp: Add support for AXP8191 PMIC and regulators
+
+    Add AXP8191 PMIC ID, compatible string ("x-powers,axp8191"), and regulator
+    definitions for dc1sw1, dc1sw2, bldo1, bldo2, bldo4, and dldo1.
+
+    Signed-off-by: Alastair D'Silva <alastair@d-silva.org>
+    Assisted-by: Antigravity <antigravity@google.com>
+
+commit d776e33b4ef6025803c5c255f99f6b217c3cb5dd
+Author: Alastair D'Silva <alastair@d-silva.org>
+Date: 2026-09-08T11:02:09+10:00
+
+    adc: sun20i: Add Allwinner 12-bit GPADC driver
+
+    Add driver for the Allwinner 12-bit General Purpose ADC (GPADC)
+    found on D1, T113-S3, A523, A733 and newer SoCs.
+
+    Signed-off-by: Alastair D'Silva <alastair@d-silva.org>
+    Assisted-by: Antigravity <antigravity@google.com>
+
+commit 250bd745e1ec1ffecce9c2a52811c42d9827e849
+Author: Alastair D'Silva <alastair@d-silva.org>
+Date: 2026-09-08T11:02:09+10:00
+
+    button: sunxi: Add Allwinner LRADC key ladder button driver
+
+    Add UCLASS_BUTTON driver for Low Resolution ADC (LRADC) key ladder buttons,
+    used for Recovery key detection.
+
+    Signed-off-by: Alastair D'Silva <alastair@d-silva.org>
+    Assisted-by: Antigravity <antigravity@google.com>
+
+commit faca21f7fd29a641de70a525f9726e3e4a918f75
+Author: Alastair D'Silva <alastair@d-silva.org>
+Date: 2026-09-08T11:02:09+10:00
+
+    spi: spi-sunxi: Add Allwinner A733 SPI controller support
+
+    Add compatible 'allwinner,sun60i-a733-spi' to sun4i_spi_ids to support
+    onboard SPI-NOR flash.
+
+    Signed-off-by: Alastair D'Silva <alastair@d-silva.org>
+    Assisted-by: Antigravity <antigravity@google.com>
+
+commit 7e504e8ee13b576eeeb7a2d897be01724fb1024c
+Author: Alastair D'Silva <alastair@d-silva.org>
+Date: 2026-09-08T11:02:09+10:00
+
+    rng: sun8i_ce: Add Allwinner Crypto Engine (CE) TRNG driver
+
+    Add UCLASS_RNG driver for the hardware True Random Number Generator (TRNG)
+    in the Allwinner Crypto Engine. Use the CE v5 protocol on A523 and A733.
+    Keep the Linux H616 layout and control sequence on H616.
+
+    Signed-off-by: Alastair D'Silva <alastair@d-silva.org>
+    Assisted-by: Antigravity <antigravity@google.com>
+
+commit c36fab82b2432b02def6c4d372eb015b0eac1670
+Author: Alastair D'Silva <alastair@d-silva.org>
+Date: 2026-09-08T11:02:10+10:00
+
+    pwm: sun50i: Add Allwinner modern enhanced PWM controller driver
+
+    Add UCLASS_PWM driver for modern Allwinner enhanced PWM controllers
+    (H616, A523, A733), supporting modern enhanced PWM controllers.
+
+    Signed-off-by: Alastair D'Silva <alastair@d-silva.org>
+    Assisted-by: Antigravity <antigravity@google.com>
+
+commit d1e8501e7b3f46fed5ac13c78711d90a4a5bb02b
+Author: Alastair D'Silva <alastair@d-silva.org>
+Date: 2026-09-08T11:02:10+10:00
+
+    board: sunxi: orangepi_4_pro: Enable Tier 1 and 2 peripherals and board autostart
+
+    Enable all Tier 1 and Tier 2 peripherals in defconfig, configure late board init
+    (CCU/SPC un-gating, PMIC rails, CPU temp display), and enable board DTS nodes.
+
+    Signed-off-by: Alastair D'Silva <alastair@d-silva.org>
+    Assisted-by: Antigravity <antigravity@google.com>
+
+commit 432ada587fe765b6c1a04ee217fcdf20b274119f
+Author: Alastair D'Silva <alastair@d-silva.org>
+Date: 2026-09-09T01:08:31+10:00
+
+    drivers: pci: sunxi: Fix A733 PCIe Gen3 link training and enable SPI flash in defconfig
+
+    - Fix Combo PHY Lane 0 SerDes interface mode (COMB1_PHY_PINS_LANE0_CTRL0 = 0x1)
+      to select PCIe across PIPE I/F instead of USB mode.
+    - Clear PORT_LOGIC_SPEED_CHANGE prior to initial link training and trigger
+      speed change only after Gen1 link is active.
+    - Poll for SMLH link up and LTSSM L0 active state (0x728 bits [5:0] == 0x11).
+    - Enable SPI Flash drivers (CONFIG_SPI_FLASH_XMC, CONFIG_CMD_SF, CONFIG_CMD_SPI)
+      in orangepi_4_pro_defconfig.
+
+    Signed-off-by: Alastair D'Silva <alastair@d-silva.org>
+    Assisted-by: Antigravity <antigravity@google.com>
+
+commit e12b569f2d99b9f2f8867fca653561bf0fbbc203
+Author: Alastair D'Silva <alastair@d-silva.org>
+Date: 2026-09-09T12:58:08+10:00
+
+    video: drm: Add Allwinner A733 HDMI and display engine DRM driver
+
+commit 63f66451f342715af43360923196048544a7dedb
+Author: Alastair D'Silva <alastair@d-silva.org>
+Date: 2026-09-09T19:16:11+10:00
+
+    video: drm: Enable A733 HDMI scanout and simplefb Linux handoff
+
+    - Power on PCK600 R_PPU power domains 1 (DE_SYS), 9 (VO/TCON3), and 10 (VO1/HDMI).
+    - Add AXP8191 PMIC regulator mappings for DCDC2 (0.8V) and CLDO1-5 / DLDO1-2,
+      wiring DCDC2 and CLDO2 (1.8V) to HDMI and PHY supplies.
+    - Un-gate and deassert VO1, DPSS_TOP1, TCON_TV0, and DW-HDMI clocks and resets.
+    - Wire DM_VIDEO pre-allocated framebuffer plat->base directly to
+      drm_framebuffer_alloc() rather than allocating dynamically from the low heap.
+    - Truncate DRAM Bank 0 at plat->base via fdt_fixup_memory_banks() and increase
+      FDT blob buffer size so simplefb handoff to Linux simpledrm succeeds without
+      ioremap RAM conflict or FDT_ERR_NOSPACE errors.
+    - Add mode selection fallback to first probed mode or 1080p60 default when no
+      probed mode has the PREFERRED flag set.
+    - Fix black/invisible screen issue by defaulting overlay blend mode to
+      DRM_MODE_BLEND_PIXEL_NONE so DE3.5 ignores zero pixel-alpha and renders text/pixels
+      at full opacity, and hand off x8r8g8b8 to Linux simplefb/simpledrm.
+    - Expand CCU gates/resets count to u16.
+
+    Signed-off-by: Alastair D'Silva <alastair@d-silva.org>
+    Assisted-by: Antigravity <antigravity@google.com>
+
+commit dc26fe2a28992420c461149aca35d1403e4578ad
+Author: Alastair D'Silva <alastair@d-silva.org>
+Date: 2026-09-11T18:00:01+10:00
+
+    video: drm: Fix Allwinner A733 DE3.5 clock matrix, PLL gates, and TCON tri-state
+
+    - Un-gate PLL_DE (0x020022E0) output gates 0 and 1 (0xEC125600) to supply
+      DEPLL3X (696 MHz) and DEPLL4X to DE3.5, fixing the AXI bus stall when
+      reading DE3.5 registers (e.g. DE_VER_CTL_OFFSET 0x05008014).
+    - Configure Clock Matrix interconnects (CM_DESYS 0x02003B04, CM_VO 0x02003B34,
+      CM_VO1 0x02003B38) in module mode (0x00020001).
+    - Un-tri-state TCON_TV0 I/O sync lines and RGB data lanes (0x0573008C,
+      0x05730338, 0x0573033C = 0x0) with 8-bit truecolor mode (0x05730340 = 0x1).
+    - Un-gate VO1 module clock gating (0x05510020 bits 28 and 20).
+    - Early un-gating of CCMU clock registers and SPC bus master firewalls in
+      EL3 via ARM SMC fastcall (0xC000FF06).
+    - Zero fb_cmd2 in sunxi_drm_drv_probe() to prevent uninitialized stack modifier
+      garbage from failing drm_framebuffer_alloc() with 'bad fb modifier'.
+    - Enable CONFIG_EXT4_WRITE=y and CONFIG_CMD_EXT4_WRITE=y.
+
+    Signed-off-by: Alastair D'Silva <alastair@d-silva.org>
+    Assisted-by: Antigravity <antigravity@google.com>
+
+commit 019d57ae6b2785e3bb1dbdf673f8df0b08936b53
+Author: Antigravity <antigravity@google.com>
+Date: 2026-09-21T00:00:00+10:00
+
+    sunxi: a733: fix CPU hotplug configuration for FEL boot
+
+    Add A733 to the list of NCAT2 SOCs that use the NCAT2-style CPUCFG
+    hotplug registers (SUNXI_R_CPUCFG_BASE + 0x1c0) so it can successfully
+    return to FEL mode after SPL execution.
+
+    Also, add A733 to the boot0.h GIC state save conditionals.
+
+    Signed-off-by: Antigravity <antigravity@google.com>
+
+commit d716bcc5f954aee189338b4edb09da237068619a
+Author: Alastair D'Silva <alastair@d-silva.org>
+Date: 2026-09-27T17:39:53+10:00
+
+    sunxi: a733: Configure CONFIG_SUNXI_BL31_BASE to 0x48000000 for A733 TF-A
+
+commit 60c47c71a6da60794293d4f19695f51082fce1de
+Author: Alastair D'Silva <alastair@d-silva.org>
+Date: 2026-10-05T10:51:12+11:00
+
+    sunxi: dram: Build clean C PMU firmware from source and add two-tier timing cache
+
+    Achieve 100% open-source C de-blobbing, table proceduralization, SPL/PMU ABI
+    refactoring, dynamic JEDEC MR8 geometry probing, dual-mode CI build portability,
+    and fast-boot timing restoration for the Synopsys DesignWare DDR PHY ARC EM4
+    training micro-sequencer on Allwinner A733 (Sun60i) with dual-channel LPDDR5 @ 1800 MHz:
+
+    1. 100% Pure C PMU Training Firmware & Cold Boot Optimizations:
+       - Reimplemented all 46 calibration sequencer routines into clean, structured
+         freestanding C in arch/arm/mach-sunxi/pmu/lpddr5_pmu_train.c with zero vendor
+         assembly routines or blobs.
+       - Deleted all pre-compiled vendor binary firmware arrays (dram_sun60i_a733_imem.h,
+         dram_sun60i_a733_lpddr5_fw.h, dram_sun60i_a733_fw.h).
+       - Dynamically compiled from source at build time via arch/arm/mach-sunxi/Makefile
+         and build_pmu_fw.py using arc-linux-gnu-gcc.
+       - Dual-Mode CI Build Portability: build_pmu_fw.py compiles dynamically from C
+         source when arc-linux-gnu-gcc is present, while falling back gracefully to
+         in-tree arch/arm/mach-sunxi/pmu/lpddr5_pmu_fw.h if an ARC cross-compiler is
+         not installed on the host, ensuring standard upstream CI buildbots succeed.
+       - Pruned redundant preliminary Stage 2/3/5 centering pre-pass when 2D eye search
+         (PMU_SEQ_SEARCH_WIN) is active, saving 519 ms / 21.5% fresh training time.
+       - Fast Single-Pass Write DQS Centering: enabled native Synopsys single-pass
+         deviation calculation (bit 5 of DMEM offset 0x0d), cutting Write DQS centering
+         from 996 ms to 498 ms (saving an additional 492.5 ms / 25.8%).
+       - Configurable Eye Margin Matrix Scan Step Size (CONFIG_SUNXI_PMU_SCAN_STEP):
+         controls the delay tap step size for 2D eye sweeps (1, 2, 4, 8 taps, default 8).
+         Step size 8 reduces outer matrix sweep loop from 128 to 16 steps, cutting
+         fresh calibration time down to 309.9 ms (saving an additional 1.104 seconds).
+       - Total cold fresh PMU calibration time reduced from 2.424s down to 0.310s
+         (over 2.114 seconds / 87.2% total cold boot time reduction).
+       - Standalone ARC EM4 binary size is 61,272 bytes (4,264 bytes positive headroom
+         under 64KB IMEM hardware boundary).
+       - Integrated fine-grained 12-stage execution profiling engine using the ARC EM4
+         RTC (0x104) mapped to PHY DMEM scratchpad.
+
+    2. Refactored & Optimized SPL <-> PMU Hardware ABI (sunxi_pmu_abi.h):
+       - Created unified sunxi_pmu_abi.h defining PHY memory map, mailbox CSRs,
+         return status codes (PMU_STATUS_SUCCESS=0x7), and sequence control flags
+         (PMU_SEQ_*).
+       - Partitioned sparse 1,232-word vendor DMEM parameter image into 4 contiguous
+         blocks (dram_dmem_blocks), eliminating 1,058 bytes of contiguous zeros from
+         the SPL binary image.
+       - Streamlined DMEM parameter streaming over the PHY APB slave interface using
+         a single strictly-monotonic forward pass with in-flight SequenceCtrl
+         injection, preventing APB bus register drops.
+
+    3. Two-Tier DRAM Timing Cache & Kconfig Gating:
+       - Tier 1 (Retention SRAM): Sub-millisecond warm-boot bypass by verifying
+         uMCTL2 operating status and DRAM retention contents.
+       - Tier 2 (SPI NOR Flash Sector 0x003f0000): Non-volatile cached restore
+         bypassing full fresh PMU training sweep to boot in 6.56ms.
+       - Added Kconfig option CONFIG_SUNXI_PMU_TRAINING_CACHE (default y) to allow
+         cleanly disabling or enabling caching and persistence.
+       - Added Kconfig options CONFIG_SUNXI_PMU_FAST_WRITE_DQS (default y),
+         CONFIG_SUNXI_PMU_SCAN_STEP_{1,2,4,8} (default 8),
+         CONFIG_SUNXI_PMU_FORCE_TRAINING (default n), CONFIG_SUNXI_PMU_DEBUG_TELEMETRY
+         (default n), CONFIG_SUNXI_PMU_SINGLE_RANK (default n), and
+         CONFIG_SUNXI_PMU_FAST_DELAYS (default n).
+       - Implemented dynamic register delta collection (*cmp vs post-PMU PHY CSRs)
+         and CRC32 integrity validation.
+       - Added SPI read controller support to SPL in spl_spi_sunxi.c with standard
+         declarations in asm/arch-sunxi/spl_spi.h.
+       - Bumped cache format to Version 4, storing probed ranks, rows, and density_3_4
+         directly in the cache header for instant recovery during warm boot.
+
+    4. Dynamic Geometry Probing & Upstream Handoff Alignment:
+       - Implemented dynamic memory geometry auto-detection across all Orange Pi 4 Pro
+         board variants (4GB, 6GB, 8GB, 12GB, 16GB) via JEDEC Mode Register interrogation:
+         * Reads Mode Register 5 (MR5) via uMCTL2 hardware interface to identify DRAM
+           manufacturer (Samsung, SK Hynix, CXMT, Micron).
+         * Reads Mode Register 8 (MR8) to decode physical silicon die density (16Gb, 24Gb 3/4
+           non-power-of-two, or 32Gb) directly from the DRAM chip over DFI, completely
+           bypassing NoC bus alias windows.
+         * Probes Rank 2 presence at +8GiB offset to distinguish single-rank (4/6/8GB)
+           from dual-rank (12/16GB).
+       - Cleaned up SPL <-> U-Boot proper handoff to align with upstream Sunxi standard:
+         * Stores detected DRAM size solely in the eGON SPL header (spl->dram_size in SRAM).
+         * Purged legacy vendor boot0 boot_data[0x4f8 / 4] writes and reads at CONFIG_TEXT_BASE.
+         * Removed redundant spl_board_prepare_for_boot().
+         * Enabled standard ARM64 DRAM relocation via board_get_usable_ram_top().
+       - Proceduralized 10,797 lines of static MMIO tables in dram_sun60i_a733_tables.h
+         into algorithmic loops for DBYTE quad-slice registers, AC lane registers,
+         Stage 3 shadow RAM, and uMCTL2 JEDEC timing equations.
+       - Replaced magic register addresses and bitfield literals with symbolic uMCTL2,
+         PRCM, SPC, and PHY definitions and geometry calculation macros.
+       - Replaced raw magic numbers in sunxi_pmic_init_a733() and R_TWI I2C driver
+         with clean, descriptive AXP8191 and PRCM symbolic constants.
+       - Replaced raw 128-byte boot0_dram_para array (dram_sun60i_a733_para.h) with
+         structured struct dram_para in asm/arch/dram_sun60i_a733.h and Kconfig options
+         (CONFIG_SUNXI_DRAM_A733_LPDDR5).
+       - Enforced explicit DRAM type validation in sunxi_pmic_init_a733(), noting that
+         currently only LPDDR5 voltage rails are implemented and further work is required
+         for other memory types.
+       - Eliminated forbidden pointer typedefs, wrapped MMIO address pointer casts in
+         an idiomatic IOMEM(addr) macro, and replaced custom halts with hang().
+       - Applied Ponytail code simplifications: eliminated all 176 alias declarations,
+         optimized pointer loops for memory helpers, and removed unreferenced macros.
+       - Fully preserved all hardware diagnostics (pmu_dump_diagnostics).
+
+    5. Linux Kernel & U-Boot kernel-doc / checkpatch.pl Compliance:
+       - Validated cleanly with checkpatch.pl (0 errors).
+       - Documented all functions and data structures across dram_sun60i_a733.c,
+         sunxi_pmu_abi.h, and lpddr5_pmu_train.c according to the Linux Kernel / U-Boot
+         kernel-doc standard.
+       - Validated cleanly with scripts/kernel-doc -none (0 errors, 0 warnings).
+
+    6. Physical Hardware Verification (Orange Pi 4 Pro, 6GB LPDDR5):
+       - Cold Boot Fresh Training: PMU status 0x7, 309.9ms elapsed, 572 registers collected,
+         CRC 0x9bb8e0ac, uMCTL2 NORMAL MODE on both Ch0 and Ch1.
+       - Fast Boot Cached Restore: PMU status 0x7, 6.56ms elapsed, restore PASS.
+       - Dynamic Probing: Correctly interrogated MR5=0x13 (CXMT) and MR8=0x14 (24Gb die),
+         detected 6144 MiB (6 GiB) with ranks=1, rows=16, cols=10, 3/4=yes.
+       - Boot0 16KB+16KB dual-channel memory pattern test: 100% PASS (0 errors)
+         across full 6144 MiB (6GB) capacity.
+       - Clean relocation to DRAM (0x4fe00000) and handoff to board_init_r.
+
+    Signed-off-by: Alastair D'Silva <alastair@d-silva.org>
+    Assisted-by: Antigravity <antigravity@google.com>
+
+commit 8650209122af609fbbd12f5da361e254edeff386
+Author: Alastair D'Silva <alastair@d-silva.org>
+Date: 2026-10-06T20:11:47+11:00
+
+    board: sunxi: Drop redundant Secure EL3 SPC and CCU SMC calls
+
+    The Security Permission Controller (SPC) decode ports and CCU security
+    switch registers are configured directly by Secure EL3 firmware (ARM
+    Trusted Firmware / BL31 in sunxi_security_setup()) prior to handing off
+    to Non-Secure EL2 U-Boot.
+
+    Issuing raw SMC calls from U-Boot proper to re-poke these secure registers
+    is redundant and violates Driver Model security boundaries. Remove the
+    redundant SMC calls and unused arm-smccc.h header include.
+
+    Signed-off-by: Alastair D'Silva <alastair@d-silva.org>
+
+commit 30154b1dfebadad1571551d3a304896e289bfda5
+Author: Juanesf <juanesf91@users.noreply.github.com>
+Date: 2026-11-08T18:44:51-03:00
+
+    sunxi: Fix up /memory from the DRAM size detected by SPL
+
+    Boards such as the Allwinner A733 family are shipped with different
+    amounts of LPDDR5. Add an optional Kconfig option that replaces the
+    /memory node of the control device tree with the size detected by the
+    SPL, so that a single device tree can be used for all memory variants.
+
+    Signed-off-by: Juanesf <juanesf91@users.noreply.github.com>
+
+commit 1a4fa82107c15e43e1a74c9be16ecc4f96c9a0c2
+Author: Juanesf <juanesf91@users.noreply.github.com>
+Date: 2026-11-09T00:00:00Z
+
+    arm64: dts: allwinner: add Radxa Cubie A7A defconfig
+
+    Add the U-Boot defconfig for the Radxa Cubie A7A (Allwinner A733).
+
+    Signed-off-by: Juanesf <juanesf91@users.noreply.github.com>
+
+commit 90f3d25f0c4c9da095fa6d917e9c2c7046381846
+Author: Juanesf <juanesf91@users.noreply.github.com>
+Date: 2026-11-09T00:00:00Z
+
+    arm64: dts: allwinner: sun60i-a733: fix UART0 pin group
+
+    The A733 UART0 is routed to PB9 (TX) and PB10 (RX), matching the
+    A733 datasheet and the mainline Linux device tree. The U-Boot DT
+    incorrectly described the group as PB0/PB1, which makes the U-Boot
+    proper console reconfigure the wrong pins and emit garbage after the
+    early banner.
+
+    Signed-off-by: Juanesf <juanesf91@users.noreply.github.com>
+
+commit 994f42a9a05c5b0b1327726a4dd6cd32e80eacdd
+Author: Juanesf <juanesf91@users.noreply.github.com>
+Date: 2026-11-27T00:00:00Z
+
+    clk: sunxi: a733: enable CE auxiliary clocks
+
+    Enable the MBUS and system clocks used by CE v5 on A733.
+
+    Signed-off-by: Juanesf <juanesf91@users.noreply.github.com>
+
+commit 33c57a26fe6cdf6f3d18e0c54b0b9369d0f4157e
+Author: Juanesf <juanesf91@users.noreply.github.com>
+Date: 2026-11-22T00:00:00Z
+
+    sunxi: a733: reset the FE1.1S hub via VBUSM (PM5) in the SPL
+
+    The Radxa Cubie A7A has an FE1.1S USB 2.0 hub (U6) on the third USB2
+    PHY (USB2-DP/DM, balls C36/B37), i.e. the DWC3/xHCI upstream port. The
+    hub is strapped self-powered (BUSJ=1 via R61) and therefore uses VBUSM
+    (pin 16) as its upstream VBUS detector: a low level makes it drop the
+    1.5k pull-up on DPU and restart the upstream link state machine, even
+    though VD33 (DCDC1 via R58) and VDD5 (VCC5V0_SYS via FB3) are always
+    present. VBUSM is driven by USB_HOST_EN (PM5, ball N36) through R59;
+    the same PM5 also enables U5 (VCC5V0_USB20).
+
+    The vendor boot0 starts with PM5 low, so the hub sees a 0->1 edge on
+    VBUSM at power-on and presents its D+ pull-up. The mainline SPL
+    inherits PM5 high and never produces that edge: the xHCI USB2 port
+    stays CCS=0 and neither the hub (1a40:0101) nor the AIC8800 behind it
+    (a69c:8d81) enumerate. This reproduces on both our 7.4 port and on
+    Jernej's a733-display-wip tree with all VBUS regulators enabled.
+
+    Reproduce the edge at the earliest safe point: right after the AXP8191
+    probe in sunxi_pmic_init_a733(), while the R_PIO bank is already
+    clocked and long before U-Boot or Linux probe the DWC3. Drive PM5 low
+    for 30 ms, then high again. No SoC/PMIC rail is touched.
+
+    NOTE: cycling DCDC1 is deliberately NOT used. DCDC1 also feeds VCC-PL
+    (via R110), which powers PL0/PL1 (S-TWI0) - the very I2C bus used to
+    talk to the AXP318 - and SWOUT1/SWOUT2; dropping it would hang the SPL.
+
+    Signed-off-by: Juanesf <juanesf91@users.noreply.github.com>
+
+commit ebc58e3351de2bf57387a29c3d30b914238dcb41
+Author: Juan Sanchez <juanesf91@gmail.com>
+Date: 2026-12-13T00:00:00Z
+
+    sunxi: a733: reserve the BL31 window in LMB
+
+    On A733 BL31 stays resident at CONFIG_SUNXI_BL31_BASE while U-Boot
+    runs. bootm relocates the initrd and the FDT to the highest free
+    memory below U-Boot, which overwrites BL31 and makes the next SMC
+    call hang, so the kernel never gets past the PSCI probe.
+
+    Reserve the BL31 window in LMB from board_late_init, only for
+    MACH_SUN60I_A733. ARM Trusted Firmware is not used on the other
+    sunxi SoCs through this path.
+
+    Signed-off-by: Juan Sanchez <juanesf91@gmail.com>
+    Assisted-by: OpenCode (SubQ Savant 1.4) <noreply@opencode.ai>
+
+commit 79c37a06cd3ecbdfae2589e154e85401114ac3bf
+Author: Juan Sanchez <juanesf91@gmail.com>
+Date: 2026-12-14T00:00:00-03:00
+
+    sunxi: dram: a733: validate the whole DRAM range in the SPL
+
+    The A733 SPL checks 16 KiB at the base of each channel after training, and
+    two words per channel on the warm-boot fast path. A marginal training or a
+    corrupt training cache passes these checks, and Linux boots with broken
+    memory. The kernel then dies under memory load with random instruction
+    faults.
+
+    Port the A523 validation to the A733 DRAM init: LFSR bursts, write-to-read
+    turnaround, walking bits, byte masks, address aliasing across the full
+    range including addresses above 4 GiB, and windows at the FIT load areas,
+    the middle and the top of DRAM.
+
+    Run the test on the fresh-training and the cached-timing paths. On failure,
+    drop both cache tiers and retrain up to three times before the board halts.
+
+    Boards: Radxa Cubie A7A.
+
+    Signed-off-by: Juan Sanchez <juanesf91@gmail.com>
+    Assisted-by: OpenCode (Big Pickle) <noreply@opencode.ai>
+
+commit 2d0e70ae591e788ccc499fd7edea0a738cf6d14a
+Author: Juan Sanchez <juanesf91@gmail.com>
+Date: 2026-12-15T15:00:00-03:00
+
+    sunxi: dram: a733: select the address map from geometry
+
+    The A733 SPL table maps 24 Gb 3/4-density LPDDR5 devices as power-of-two
+    devices. On 6 GiB and 12 GiB boards this aliases HIF address bit 32 into
+    the first 4 GiB and corrupts memory under Linux.
+
+    Start training with the boot0 power-of-two map. Other board capacities
+    keep that map. If its training fails, try the 3/4-density map once.
+    After training, select the final map from the detected geometry. A
+    single-rank 3/4 device needs 0x00000016; a dual-rank 3/4 device needs
+    0x00003f16. Other densities keep the power-of-two map. Apply the full
+    ADDRMAP set to both channels after the boot0 channel table, which
+    otherwise overwrites the registers. Restore the full map from cache.
+    Retry the same map after a failed range test.
+
+    Detect rank 2 from physical memory at +4 GiB and +8 GiB. Mode register
+    reads addressed to rank 1 mirror rank 0 on single-rank boards, so they
+    cannot identify rank count.
+
+    Limit the boot to two full trainings: a third attempt fails even with a
+    good map on the tested boards. Halt instead of booting with broken
+    memory.
+
+    Store the address map in the training cache header. Validate the map and
+    geometry fields and include the header in the CRC on restore. A cached
+    boot restores the map that trained it, not the first candidate. Bump the
+    cache version to 8.
+
+    Boards: Radxa Cubie A7A.
+
+    Signed-off-by: Juan Sanchez <juanesf91@gmail.com>
+    Assisted-by: OpenCode (Big Pickle) <noreply@opencode.ai>
+
+commit 24c22b1bdbc99c803e23d6a42fac0202619732cc
+Author: Juan Sanchez <juanesf91@gmail.com>
+Date: 2026-12-20T00:00:00-03:00
+
+    sunxi: spi: bound the FIFO waits
+
+    Bound the SPI0 RX FIFO wait at 100 ms and return an error on timeout.
+    Propagate the error through the cache load, save and invalidation paths.
+
+    Boards: Radxa Cubie A7A.
+
+    Signed-off-by: Juan Sanchez <juanesf91@gmail.com>
+    Assisted-by: OpenCode (Hy4 Flash Free) <noreply@opencode.ai>
+
+commit 3fd6c2b90f2aeeb5e5fd0826491b5abe1464d8c0
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-01T04:11:36+08:00
+
+    sunxi: boot the LPDDR4 Cubie A7Z through boot0 and AArch64 TF-A
+
+    Align the A733 topology, interrupts and SD clock with Linux.
+    Keep batched FIFO reads. Drop SPL debug probes and the experimental display stack.
+
+commit d0e06ed96e4e2315beae30e91b19304f6ebe6e95
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-01T04:12:57+08:00
+
+    sunxi: remove trailing whitespace from A733 sources

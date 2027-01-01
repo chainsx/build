@@ -1,0 +1,3780 @@
+commit 4600532d07d89c392121bf2741367dee57496c9c
+Author: Junhui Liu <junhui.liu@pigmoral.tech>
+Date: 2026-07-11T16:10:27+08:00
+
+    dt-bindings: clk: sun60i-a733-ccu: Add allwinner A733 support
+
+    The CCU and R-CCU (PRCM) modules provide clocks and reset functions for
+    the Allwinner A733 SoC. The clock architecture of the A733 is evolved
+    from the A523, though the root clocking strategy transitions from a
+    static oscillator frequency in the Devicetree to the "hosc" clock, which
+    is determined by choosing from three possible frequencies (19.2MHz,
+    24MHz, or 26MHz) by the RTC hardware, and finally feeds the CCU and
+    R-CCU.
+
+    Additionally, the MCU_CCU module found in previous designs is removed
+    from the A733, and the clock tree is expanded with more clock outputs
+    to support new functional modules.
+
+    Signed-off-by: Junhui Liu <junhui.liu@pigmoral.tech>
+
+commit 07c2418ccb20a8b0dc6176c84d3aa1026bd5b9b7
+Author: Junhui Liu <junhui.liu@pigmoral.tech>
+Date: 2026-07-11T16:10:28+08:00
+
+    clk: sunxi-ng: sdm: Add dual patterns support
+
+    On newer Allwinner platforms like the A733, the Sigma-Delta Modulation
+    (SDM) control logic is more complex. The SDM enable bit, which was
+    previously located in the PLL register, is now moved to a second
+    pattern register (PATTERN1).
+
+    To support this, rename the existing "tuning" members to "pattern0" to
+    align with the datasheet, and introduce the _SUNXI_CCU_SDM_DUAL_PAT
+    macro to provide pattern1 register support. Related operations are also
+    updated.
+
+    Tested-by: Jerome Brunet <jbrunet@baylibre.com>
+    Signed-off-by: Junhui Liu <junhui.liu@pigmoral.tech>
+
+commit b778590a77a025ed713c94fd9593c834f6a54af1
+Author: Junhui Liu <junhui.liu@pigmoral.tech>
+Date: 2026-07-11T16:10:29+08:00
+
+    clk: sunxi-ng: a733: Add PRCM CCU
+
+    Add support for the Power Reset Clock Management (PRCM) module found in
+    the Allwinner A733 SoC. This clock controller manages the clock control
+    and reset functions for device modules within the CPUS domain.
+
+    The PRCM module includes the management of three primary buses: r-ahb,
+    r-apb0, and r-apb1. It also provides clocking for several key
+    peripherals, such as R-UART, R-I2C, R-SPI, and the R-RISCV subsystem.
+    Additionally, the reset lines for these modules are integrated.
+
+    Tested-by: Jerome Brunet <jbrunet@baylibre.com>
+    Signed-off-by: Junhui Liu <junhui.liu@pigmoral.tech>
+    Reviewed-by: Enzo Adriano <enzo.adriano.code@gmail.com>
+
+commit 7fefce1218b840f44c9a0d13311095b38001466b
+Author: Junhui Liu <junhui.liu@pigmoral.tech>
+Date: 2026-07-11T16:10:30+08:00
+
+    clk: sunxi-ng: a733: Add PLL clocks support
+
+    Add PLL clock support for the main CCU of the Allwinner A733 SoC. The
+    structure is mostly similar to the sun55i, with the addition of a
+    PLL_REF clock that normalizes the hardware-detected DCXO/hosc frequency
+    (19.2MHz, 24MHz, or 26MHz) into a consistent 24MHz reference for all
+    subsequent PLLs.
+
+    The behaviors of PLL_AUDIO0 and PLL_AUDIO1 are ported from the vendor
+    driver. Specifically, PLL_AUDIO0 is configured with SDM parameters to
+    provide a 22.5792MHz * 4 output, while PLL_AUDIO1 is integrated into
+    the main CCU without using SDM.
+
+    Tested-by: Jerome Brunet <jbrunet@baylibre.com>
+    Signed-off-by: Junhui Liu <junhui.liu@pigmoral.tech>
+
+commit e8732268b419a189e453c35a54c98714f405e380
+Author: Junhui Liu <junhui.liu@pigmoral.tech>
+Date: 2026-07-11T16:10:31+08:00
+
+    clk: sunxi-ng: a733: Add bus clocks support
+
+    Add the essential bus clocks in the Allwinner A733 CCU, including AHB,
+    APB0, APB1, APB_UART, and MBUS. These buses are necessary for many other
+    functional modules. An additional trace clock is also added as it fall
+    within the register address range of the bus clocks, even though it is
+    not strictly bus clocks.
+
+    The MBUS clock is marked as critical to ensure the memory bus remains
+    operational at all times. And the hardware requires an update bit
+    (bit 27) to be set so that the configuration takes effect and the
+    updated parameters can be correctly read back for the MBUS clock.
+
+    Tested-by: Jerome Brunet <jbrunet@baylibre.com>
+    Signed-off-by: Junhui Liu <junhui.liu@pigmoral.tech>
+
+commit 6be3d1abcb034e07b417f6f95b0a2aaeb0d80df2
+Author: Junhui Liu <junhui.liu@pigmoral.tech>
+Date: 2026-07-11T16:10:32+08:00
+
+    clk: sunxi-ng: a733: Add mod clocks support
+
+    Add the module clocks found in the Allwinner A733 SoC, including video,
+    storage, interfaces and others. While most of these clocks are similar
+    to those in the A523 SoC, this implementation accounts for changes in
+    register offsets and introduces support for new modules.
+
+    Tested-by: Jerome Brunet <jbrunet@baylibre.com>
+    Signed-off-by: Junhui Liu <junhui.liu@pigmoral.tech>
+
+commit 0112a53db63b4536c1f0d3438527c77d0b844599
+Author: Junhui Liu <junhui.liu@pigmoral.tech>
+Date: 2026-07-11T16:10:33+08:00
+
+    clk: sunxi-ng: a733: Add bus clock gates
+
+    Add the bus clock gates that control access to the devices' register
+    interface on the Allwinner A733 SoC. These clocks are typically
+    single-bit controls in the BGR registers, covering UARTs, SPI, I2C, and
+    various multimedia engines. It also includes bus gates for system
+    components like the IOMMU and MSI-lite interfaces.
+
+    Also mark ahb-store and mbus-store clocks as critical, since disabling
+    either gate breaks access to boot/storage devices such as MMC and SPI
+    NOR when unused clocks are disabled.
+
+    Tested-by: Jerome Brunet <jbrunet@baylibre.com>
+    Signed-off-by: Junhui Liu <junhui.liu@pigmoral.tech>
+
+commit b434126838471e42ca96e2e174e104f0ba5139b2
+Author: Junhui Liu <junhui.liu@pigmoral.tech>
+Date: 2026-07-11T16:10:34+08:00
+
+    clk: sunxi-ng: a733: Add reset lines
+
+    Add the reset lines for the Allwinner A733 SoC. These reset control bits
+    are integrated into the Bus Gate Reset (BGR) registers, typically
+    sharing the same register address with their corresponding bus clock
+    gates. Integrate them into the main CCU driver using the existing
+    sunxi-ng ccu_reset framework, allowing the CCU to also function as a
+    reset controller for the SoC.
+
+    Tested-by: Jerome Brunet <jbrunet@baylibre.com>
+    Signed-off-by: Junhui Liu <junhui.liu@pigmoral.tech>
+
+commit fc95cea5905991f908ea68a1601d5d27bdfc2cfd
+Author: Enzo Adriano <enzo.adriano.code@gmail.com>
+Date: 2026-06-13T05:42:13-04:00
+
+    dt-bindings: arm: sunxi: add Radxa Cubie A7S
+
+    Document the Radxa Cubie A7S board compatible for the Allwinner A733 SoC.
+
+    Signed-off-by: Enzo Adriano <enzo.adriano.code@gmail.com>
+    Acked-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+
+commit 9ac8e214e19ff9d6a595eb1bcab83375b04e8770
+Author: Enzo Adriano <enzo.adriano.code@gmail.com>
+Date: 2026-06-13T05:42:15-04:00
+
+    arm64: dts: allwinner: add Allwinner A733 SoC
+
+    Add the initial A733 SoC description with CPUs, timers, interrupt
+    controller, clocks, pinctrl, UART0, and MMC0.
+
+    Keep peripherals disabled by default. Board DTS files can enable only the
+    devices that are proven on their hardware.
+
+    Signed-off-by: Enzo Adriano <enzo.adriano.code@gmail.com>
+
+commit 9622ddd0309d830d088eb14df12d975e06b5af58
+Author: Enzo Adriano <enzo.adriano.code@gmail.com>
+Date: 2026-06-13T05:42:16-04:00
+
+    arm64: dts: allwinner: add Radxa Cubie A7S
+
+    Add the Radxa Cubie A7S board description with serial console and SD card
+    boot support.
+
+    Ethernet remains disabled until the GMAC210 wrapper, clocks, resets,
+    MDIO, PHY reset, PHY power, and link behavior are proven.
+
+    Signed-off-by: Enzo Adriano <enzo.adriano.code@gmail.com>
+
+commit d1b1733c48b62a841eb4e821bfc2f834a812512c
+Author: Andre Przywara <andre.przywara@arm.com>
+Date: 2025-08-21T01:42:24+01:00
+
+    pinctrl: sunxi: rename SUNXI_PINCTRL_NEW_REG_LAYOUT
+
+    After keeping the pinctrl IP mostly register compatible for almost a
+    decade, in 2021 Allwinner introduced some changes to the register
+    layout, which made us use a flag called SUNXI_PINCTRL_NEW_REG_LAYOUT.
+    Now with their latest SoC (A733), Allwinner changed the pinctrl IP
+    again, so "NEW" isn't really a fitting name anymore.
+
+    Rename the symbol to SUNXI_PINCTRL_NCAT2_REG_LAYOUT, with "NCAT2" being
+    a name often used in vendor source code to signify this "new" generation
+    of SoCs.
+
+    Just a rename of the symbol, no actual code changes.
+
+    Signed-off-by: Andre Przywara <andre.przywara@arm.com>
+    Reviwed-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 5ed2b95968a25fcccf15fb6e4de8a201bfe9a0f9
+Author: Andre Przywara <andre.przywara@arm.com>
+Date: 2025-08-21T01:42:26+01:00
+
+    pinctrl: sunxi: only use PortK special handling on A523
+
+    The Allwinner A523 pinctrl IP requires an exception for addressing PortK,
+    since the registers for this GPIO bank did not fit anymore in the
+    existing MMIO frame. Since the A523 was also the first SoC to actually
+    implement PortK, we just enabled this quirk unconditionally.
+    Now the new Allwinner A733 changed the MMIO frame layout, so PortK can
+    and must be handled without any special code.
+
+    Mark the special casing for PortK with the ELEVEN_BANKS quirk flag we
+    introduced, so that it will only be used on SoCs using the A523 pinctrl
+    IP.
+
+    Signed-off-by: Andre Przywara <andre.przywara@arm.com>
+
+commit 6c9db390e76cfee6b8e1194dab14f2508e1e56c1
+Author: Andre Przywara <andre.przywara@arm.com>
+Date: 2025-08-21T01:42:27+01:00
+
+    pinctrl: sunxi: refactor IRQ register accessors
+
+    So far on Allwinner SoCs the registers for controlling the IRQ
+    capabilities of each bank are grouped separately, behind all the pinmux
+    related register for all banks:
+        0x000   0x024      0x144       0x200  0x220     0x320
+        PortA   PortB  ... PortJ <gap> IRQ-A  IRQ-B ... IRQ-J
+
+    The newest SoCs now group the IRQ registers together with the other
+    per-bank registers, so we need to change the accessor functions to
+    account for that:
+        0x080 0x0c0   0x100 0x140      0x580 0x5c0
+        PortA IRQ-A   PortB IRQ-B  ... PortK IRQ-K
+
+    In preparation for supporting those newer SoCs, pass in the pointer to
+    "struct sunxi_pinctrl" instead of just its member "desc", so that we gain
+    access to the flags, to later determine which of the layout variants we
+    need to use. To simplify that, add a new sunxi_irq_base_reg() function
+    that returns the respective IRQ register base address.
+    Also split off the IRQ control register base offset (0x200) from each
+    IRQ register's offset, so that the individual offsets can be added later
+    separately, to that base address.
+
+    No functional change at this point, just refactoring.
+
+    Signed-off-by: Andre Przywara <andre.przywara@arm.com>
+
+commit 138b3fc28cec1ed1d019306f33e5e18e82f6a85a
+Author: Andre Przywara <andre.przywara@arm.com>
+Date: 2025-08-21T01:42:28+01:00
+
+    pinctrl: sunxi: support A733 generation MMIO register layout
+
+    After Allwinner changed the layout of the pinctrl/GPIO IP MMIO register
+    frame only a few years back, the new SoC generation (starting with the
+    A733) changes the layout again: each port now uses 128 instead of 36 or 48
+    bytes, and the drive level registers move to make space for the new
+    set/clear data registers. Also the PortA registers start at offset 0x80
+    instead of 0x0 as before, to make room for non-bank specific registers,
+    like the pow_mod_sel registers, at the beginning of the MMIO frame. Finally
+    the IRQ registers move into each bank's region.
+
+    Add yet another quirk bit to mark this case, and set the existing register
+    offset values to match the new layout. This also requires to add new
+    members to struct sunxi_pinctrl, to accommodate the extra changes. The
+    actual runtime code changes are fortunately minor.
+
+    Signed-off-by: Andre Przywara <andre.przywara@arm.com>
+
+commit 35a3723ad798e5082b948021cf2e54bfbc2ca586
+Author: Andre Przywara <andre.przywara@arm.com>
+Date: 2025-08-21T01:42:29+01:00
+
+    pinctrl: sunxi: add support for set/clear regs
+
+    The Allwinner pinctrl/GPIO IP so far features just a single GPIO data
+    register, which holds the logic level for every output pin on each port.
+    To set or clear the level of a single pin, we need to do a
+    read/modify/write operation, which needs to be protected by a lock.
+
+    The new pinctrl IP introduced with the Allwinner A733 now supports two
+    extra registers, the value of which will be ORed in respectively NANDed
+    out from the current value when being written. This allows for lockless
+    single writes to set or clear GPIO pins.
+
+    Add support for this feature to the sunxi pinctrl code, by adding a quirk
+    bit and checking this when writing to the data register. If the new
+    registers are available, skip the lock and read/modify/write operation,
+    and just write the mask directly to the respective register.
+
+    Signed-off-by: Andre Przywara <andre.przywara@arm.com>
+
+commit aee8ba72d7906f6c840a78d6a46730dcaefc0cee
+Author: Andre Przywara <andre.przywara@arm.com>
+Date: 2025-08-21T01:42:30+01:00
+
+    dt-bindings: pinctrl: add compatible for Allwinner A733
+
+    The A733 contains a pin controller similar to previous SoCs, although
+    with a change in the MMIO register frame layout.
+    This SoC uses the new style of DT binding, where the pinmux values for
+    each pin group are stored in the new "allwinner,pinmux" property in the
+    DT node.
+
+    Add the new compatible to the existing A523 binding, since they share a
+    lot of features, including the number of banks and clocks.
+
+    Signed-off-by: Andre Przywara <andre.przywara@arm.com>
+    Acked-by: Conor Dooley <conor.dooley@microchip.com>
+
+commit 68728f29d68179ed34c3d97aafff532844994b07
+Author: Andre Przywara <andre.przywara@arm.com>
+Date: 2025-08-21T01:42:31+01:00
+
+    pinctrl: sunxi: a523-r: add a733-r compatible string
+
+    The secondary Allwinner A733 pincontroller ("-r") is interestingly not
+    using the same new MMIO frame layout as the main controller, but is in
+    fact very similar to the A523-r one: it has two banks, with 14 and 6 pins
+    each. From the driver's perspective, this is all we care about, so we can
+    re-use the a523-r pinctrl driver for the a733-r, too.
+
+    The individual pinmux settings are different, so we must not use the
+    a523-r compatible string as a fallback, but we can surely let the same
+    driver care for both the a523-r and a733-r IP, as the pinmux values will
+    be provided by the DT.
+
+    Add the a733-r compatible string to the match list, without further
+    distinguishing between the two. Should differences be discovered later,
+    we can easily split this up then.
+
+    Signed-off-by: Andre Przywara <andre.przywara@arm.com>
+
+commit 8f809ed2d824dc6d8ef5debaa6906aac418301a2
+Author: Andre Przywara <andre.przywara@arm.com>
+Date: 2025-08-21T01:42:32+01:00
+
+    pinctrl: sunxi: Add support for the Allwinner A733
+
+    The Allwinner A733 changes the layout of the pinctrl MMIO register
+    frame, but stays otherwise rather close to the previous IP.
+    The main PIO looks similar to the one in the A523, with ports B-K being
+    implemented, each also with the same number of pins per port as on the
+    A523.
+
+    Use the DT based pinctrl driver to describe just the generic pinctrl
+    properties, so advertise the number of pins per bank, interrupt
+    capabilities and the new quirks. The actual function/mux assignment will
+    be taken from the devicetree.
+
+    Signed-off-by: Andre Przywara <andre.przywara@arm.com>
+
+commit 022e0d479fe733df2859f7117fd5547eeca4805e
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-02T11:16:19+02:00
+
+    arm64: dts: allwinner: add Radxa Cubie A7A
+
+    The A7A carries the same A733 as its sibling, with the console on PB9 and
+    PB10 and the card on mmc0.
+
+    The pin controller takes its function table from the device tree, so a
+    group carries the mux value along with the name; without it the console
+    pins are refused and the port is left as the boot loader set it.
+
+commit 1c99ad0c1c15cd381e2e416a9658901fce3d0ff4
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-02T11:16:19+02:00
+
+    pinctrl: sunxi: keep the new disabled-mux value for both new layouts
+
+    The A733 layout is as new as the one the check was written for, and picks
+    the same value to mean "no function", so ask for either.
+
+commit c2e526bd611251cfacc837e26998bd26b08045e9
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-02T11:16:19+02:00
+
+    arm64: dts: allwinner: a733: describe the 26 MHz crystal
+
+    The oscillator on the board runs at 26 MHz; PLL_REF turns it into the
+    24 MHz that the rest of the clock tree calls sys-24M. Calling the crystal
+    24 MHz makes every clock below sys-24M come out at 12/13 of its real rate,
+    which is enough to turn the console to noise as soon as the 8250 driver
+    takes the port over from earlycon.
+
+    Give the pin controller the normalised reference it actually wants, rather
+    than the crystal.
+
+commit 83b96af60d09eac8569e997899e73ea8877b3d22
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-02T11:30:18+02:00
+
+    arm64: dts: allwinner: a733: give the mmc0 pins their mux value
+
+    The pin controller builds its function table from the device tree, so a
+    group has to say which mux value the function lives on. Without it the
+    card's pins are refused and mmc0 is left with whatever the boot loader
+    configured.
+
+commit 9511638544a52d8da2f73d19600b69987d6b14ef
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-02T11:41:30+02:00
+
+    dt-bindings: arm: sunxi: add Radxa Cubie A7A
+
+    The A7A is the A733 sibling of the A7S.
+
+commit ae8c6cb7f987648ff8db046e162a80e18896e88b
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-02T14:00:58+02:00
+
+    clk: sunxi-ng: a733: mark the CPUS bus gate as critical
+
+    The ahb-cpus gate is the only way from the application processors into
+    the CPUS domain, and nothing in the device tree claims it, so it goes
+    away with the other unused clocks late in boot. From then on every access
+    to that domain hangs the bus. The one that matters is TF-A's: the CPU
+    power controller lives there, so the first PSCI CPU_OFF stops the whole
+    machine, and the watchdog behind SYSTEM_RESET does the same.
+
+    Keep the gate open, the way the A523 keeps its bus-r-cpucfg.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit ff0bcbaa9f23ca527ecd3c653029b12d61a81bc3
+Author: Enzo Adriano <enzo.adriano.code@gmail.com>
+Date: 2026-07-03T23:08:21-04:00
+
+    pinctrl: sunxi: fix EINT bank indexing for SoCs with empty leading banks
+
+    The DT-table init assigns interrupt bank indices by incrementing on
+    every bank transition, starting from bank 0 - correct only when bank
+    A actually has pins. On the A733 bank A is empty, so every EINT bank
+    got an index one too high: the per-bank parent interrupt was taken
+    from the next bank's slot in the DT list (bank K falling off the end
+    entirely), while the EINT registers were still addressed correctly
+    only because the shifted index happened to coincide with the pin-bank
+    number under the NCAT3 layout.
+
+    Assign 0-based indices over the IRQ-capable banks that actually have
+    pins, record the pin bank each index refers to in an irq_bank_map,
+    and honour that map in the NCAT3 register-base formula the same way
+    the legacy layout already does.
+
+    On the Cubie A7S this makes a PB EINT consumer raise its events on
+    GPIOB's interrupt line instead of GPIOC's - the previously observed
+    'bank-B IRQ storm' with gpio-keys was the unclaimed GPIOB line
+    screaming while the handler listened one bank up.
+
+    Assisted-by: Claude-Code:claude-fable-5
+    Signed-off-by: Enzo Adriano <enzo.adriano.code@gmail.com>
+    Link: https://lore.kernel.org/r/20260704030821.561389-1-enzo.adriano.code@gmail.com
+
+commit dba36042d503ecb9d38f0b2592ca69c24b991b36
+Author: Jerome Brunet <jbrunet@baylibre.com>
+Date: 2026-07-07T15:28:28+02:00
+
+    dt-bindings: i2c: mv64xxx: Add Allwinner A733 compatible string
+
+    The I2C controller IP used in the Allwinner A733 SoC is
+    compatible with the ones used in the other recent Allwinner SoCs.
+
+    Add the A733 specific compatible string to the list of existing names
+    falling back to the allwinner,sun8i-v536-i2c string.
+
+    Signed-off-by: Jerome Brunet <jbrunet@baylibre.com>
+    Acked-by: Conor Dooley <conor.dooley@microchip.com>
+    Link: https://lore.kernel.org/r/20260707-allwinner-a733-i2c-compatible-v1-1-566340542bdd@baylibre.com
+
+commit 292dc1e86b4a442d75a434e885c322cedde96560
+Author: Yuanshen Cao <alex.caoys@gmail.com>
+Date: 2026-08-26T02:40:27Z
+
+    dmaengine: sun6i-dma: Refactor to support A733 interrupt and register handling
+
+    The `sun6i-dma` driver currently uses hardcoded logic for interrupt
+    handling (reading/writing interrupt enable and status registers) and
+    register dumping.
+
+    To support the Allwinner A733, which has a different register layout and
+    interrupt handling logic, add `irq_stride`, `irq_en_offset`, and
+    `irq_stat_offset` to `struct sun6i_dma_config`. Implement generic
+    `sun6i_read/write_irq_*` functions using these new configuration fields
+    to accommodate different hardware revisions.
+
+    Signed-off-by: Yuanshen Cao <alex.caoys@gmail.com>
+    Link: https://lore.kernel.org/r/20260826-sun60i-a733-dma-v5-1-abc5229b441e@gmail.com
+
+commit 3457e892b4c14b92861da9bddf1b5cc60f1d9002
+Author: Yuanshen Cao <alex.caoys@gmail.com>
+Date: 2026-08-26T02:40:28Z
+
+    dmaengine: sun6i-dma: Support variable address widths using masks
+
+    The Allwinner A733 DMA controller supports higher addresses (up to
+    32G) compared to previous generations. The existing `sun6i_dma_set_addr`
+    function uses hardcoded logic for setting the high-address bits in the
+    LLI parameters.
+
+    Add `src_high_addr_mask` and `dst_high_addr_mask` to `struct
+    sun6i_dma_config` to handle different high-address bitfield mappings.
+    Update `sun6i_dma_set_addr` to use these masks via `field_prep()`,
+    allowing the driver to support variable address widths.
+
+    Signed-off-by: Yuanshen Cao <alex.caoys@gmail.com>
+    Link: https://lore.kernel.org/r/20260826-sun60i-a733-dma-v5-2-abc5229b441e@gmail.com
+
+commit adb1168fb2600509398bf81b85847146b1f3fd74
+Author: Yuanshen Cao <alex.caoys@gmail.com>
+Date: 2026-08-26T02:40:29Z
+
+    dmaengine: sun6i-dma: Add num_channels_per_reg for flexible interrupt mapping
+
+    The `sun6i-dma` driver previously assumed a fixed number of channels
+    per interrupt register. For example, `sun6i_kill_tasklet` was hardcoded
+    to disable interrupts only for registers 0 and 1. `DMA_MAX_CHANNELS` was
+    also not in used previously, and the old SoCs never has more than 16
+    channels.
+
+    The A733 has a different interrupt structure where the number of
+    channels per register may differ. Add `num_channels_per_reg` to `struct
+    sun6i_dma_config` to make the interrupt handling logic handware-agnostic
+    Update `sun6i_dma_interrupt`, `sun6i_dma_start_desc`, and
+    `sun6i_kill_tasklet` to use this value.
+
+    Additionally, set `DMA_MAX_CHANNELS` to 16 to ensure loops over
+    interrupts are correctly bounded, aligning with the hardware
+    specifications.
+
+    Signed-off-by: Yuanshen Cao <alex.caoys@gmail.com>
+    Link: https://lore.kernel.org/r/20260826-sun60i-a733-dma-v5-3-abc5229b441e@gmail.com
+
+commit b9dcff528b26ab423edf5f0c73145db23ba316ea
+Author: Yuanshen Cao <alex.caoys@gmail.com>
+Date: 2026-08-26T02:40:30Z
+
+    dt-bindings: dmaengine: sun50i-a64-dma: Add allwinner,sun60i-a733-dma compatible string
+
+    Add `allwinner,sun60i-a733-dma` to the list of compatible strings for the
+    `sun50i-a64-dma` dtbinding documentation.
+
+    While the A733 DMA controller shares many similarities with the sun50i-a64
+    DMA controller, it requires a specific configuration due to differences in:
+    - Interrupt register layout and mapping.
+    - Number of channels per interrupt register.
+    - Support for higher (32G) address widths in LLI parameters.
+
+    Reviewed-by: Frank Li <Frank.Li@nxp.com>
+    Reviewed-by: Krzysztof Kozlowski <krzysztof.kozlowski@oss.qualcomm.com>
+    Signed-off-by: Yuanshen Cao <alex.caoys@gmail.com>
+    Link: https://lore.kernel.org/r/20260826-sun60i-a733-dma-v5-4-abc5229b441e@gmail.com
+
+commit 6d0b103589c2e2be2e4d36edfb2b871bb8070b97
+Author: Yuanshen Cao <alex.caoys@gmail.com>
+Date: 2026-08-26T02:40:31Z
+
+    dmaengine: sun6i-dma: Implement support for Allwinner A733 DMA controller
+
+    Implement support for the Allwinner A733 DMA controller by defining
+    A733-specific register offsets, bitfield masks, and the
+    `sun60i_a733_dma_cfg` configuration structure.
+
+    This includes the IRQ stride, offsets, and channel counts specific to the
+    A733, as well as the 32G mask for high-address fields in the LLI. Add
+    `sun60i_a733_dma_cfg`, which ties all the refactored functionality
+    together for A733.
+
+    Signed-off-by: Yuanshen Cao <alex.caoys@gmail.com>
+    Link: https://lore.kernel.org/r/20260826-sun60i-a733-dma-v5-5-abc5229b441e@gmail.com
+
+commit 0d6e09b886b1fa8d03d56d1d7ae2ba5b3c2645a3
+Author: Jerome Brunet <jbrunet@baylibre.com>
+Date: 2026-08-12T23:30:39+02:00
+
+    mfd: axp20x: Constify axp313 and axp717 cells
+
+    mfd_cells array should generally be const and there does not seem to be
+    anything against it for the axp313 and axp717.
+
+    Constify the mfd_cells array for the axp313 and axp717 to be consistent
+    with the other supported chips
+
+    Acked-by: Chen-Yu Tsai <wens@kernel.org>
+    Signed-off-by: Jerome Brunet <jbrunet@baylibre.com>
+    Link: https://lore.kernel.org/r/20260812-axp318-regulator-v6-1-d6b84b55c000@baylibre.com
+
+commit 32698f17085e3a3794f15560dbcc16aed48918b4
+Author: Jerome Brunet <jbrunet@baylibre.com>
+Date: 2026-08-12T23:30:40+02:00
+
+    mfd: axp20x-i2c: Fix i2c instantiation
+
+    Apparently this device never really supported i2c instantiation via
+    sysfs, because the driver does not even look at the i2c device data,
+    which are not set. It would only probe if the device matched through DT.
+
+    Fix that for correctness, even-though it is probably useless.
+    Add the missing AXP323 while at it.
+
+    Reported-by: Sashiko <sashiko-bot@kernel.org>
+    Closes: https://lore.kernel.org/r/20260717090209.2A09B1F000E9@smtp.kernel.org
+    Fixes: 41751b033aaa ("mfd: axp20x-i2c: Add i2c-ids to fix module auto-loading")
+    Acked-by: Chen-Yu Tsai <wens@kernel.org>
+    Signed-off-by: Jerome Brunet <jbrunet@baylibre.com>
+    Link: https://lore.kernel.org/r/20260812-axp318-regulator-v6-2-d6b84b55c000@baylibre.com
+
+commit d73274216cb1f063371c462402dee8d726ff0c5b
+Author: Andre Przywara <andre.przywara@arm.com>
+Date: 2026-08-12T23:30:41+02:00
+
+    dt-bindings: mfd: x-powers,axp152: Document AXP318W
+
+    The X-Powers AXP318W is a PMIC used on some newer Allwinner devices.
+    Among a large number of both DCDC and LDO regulators it features the usual
+    ADC/IRQ/power key parts.
+    Like other recent PMICs, it lacks the DC/DC converter PWM frequency control
+    register, that rate is fixed here (1.5MHz on DCDC1, 3 MHz on the others).
+
+    Add the new compatible string, and add that to the list of PMICs without
+    the PWM frequency property.
+    Also add more input supply properties, for the split DCDC and ALDO
+    supplies.
+    The PMIC features *two* switched outputs, hanging of DCDC1, and the
+    manual calls them swout1 and swout2, so follow suit here and add those
+    names to the pattern for matching the node names.
+
+    Signed-off-by: Andre Przywara <andre.przywara@arm.com>
+    Reviewed-by: Chen-Yu Tsai <wens@kernel.org>
+    Acked-by: Conor Dooley <conor.dooley@microchip.com>
+    Signed-off-by: Jerome Brunet <jbrunet@baylibre.com>
+    Link: https://lore.kernel.org/r/20260812-axp318-regulator-v6-3-d6b84b55c000@baylibre.com
+
+commit 113738b3865c2958e73cbe51540dbe6a2ab6192a
+Author: Andre Przywara <andre.przywara@arm.com>
+Date: 2026-08-12T23:30:42+02:00
+
+    mfd: axp20x: Add support for AXP318W PMIC
+
+    The AXP318W is a PMIC chip produced by X-Powers, it can be connected to
+    an I2C bus.
+
+    It has a large number of regulators: 9(!) DCDC buck converters, and 28
+    LDOs, also some ADCs, interrupts, and a power key.
+
+    Describe the regmap and the MFD bits, along with the registers exposed
+    via I2C only. This covers the regulators and interrupts for now.
+    Advertise the device using the new compatible string.
+
+    We use just "318" for the internal identifiers, for easier typing and
+    less churn, but use "318W" for anything externally visible. If something
+    else other than the "AXP318W" shows up, that's an easy change then.
+
+    Signed-off-by: Andre Przywara <andre.przywara@arm.com>
+    Signed-off-by: Jerome Brunet <jbrunet@baylibre.com>
+    Reviewed-by: Chen-Yu Tsai <wens@kernel.org>
+    Link: https://lore.kernel.org/r/20260812-axp318-regulator-v6-4-d6b84b55c000@baylibre.com
+
+commit 40dae492efdf45b52534d0b63feec21a444156d8
+Author: Andre Przywara <andre.przywara@arm.com>
+Date: 2026-08-12T23:30:43+02:00
+
+    regulator: axp20x: add support for the AXP318W
+
+    The X-Powers AXP318W is a typical PMIC from X-Powers, featuring nine
+    DC/DC converters and 28 LDOs, on the regulator side.
+
+    Describe the chip's voltage settings and switch registers, how the
+    voltages are encoded, and connect this to the MFD device via its
+    regulator ID.
+    We use just "318" for the internal identifiers, for easier typing and
+    less churn. If something else other than the "AXP318W" shows up, that's
+    an easy change, externally visible strings carry the additional letter
+    already.
+
+    Reviewed-by: Mark Brown <broonie@kernel.org>
+    Signed-off-by: Andre Przywara <andre.przywara@arm.com>
+    Co-developed-by: Jerome Brunet <jbrunet@baylibre.com>
+    Signed-off-by: Jerome Brunet <jbrunet@baylibre.com>
+    Reviewed-by: Chen-Yu Tsai <wens@kernel.org>
+    Link: https://lore.kernel.org/r/20260812-axp318-regulator-v6-5-d6b84b55c000@baylibre.com
+
+commit 721c5245f45b8ad4396133bbaed6909b23971552
+Author: Jerome Brunet <jbrunet@baylibre.com>
+Date: 2026-07-31T18:30:26+02:00
+
+    dt-bindings: net: sun8i-emac: Add A733 GMAC210 compatible
+
+    The A733 GMAC210 is a DesignWare MAC 5.20 close to the A523 GMAC200, with
+    the following differences:
+
+     * The glue configuration registers are a dedicated MMIO region of the
+       controller instead of a syscon register, so a second reg entry replaces
+       the syscon phandle.
+     * The DMA channels and the LPI event have their own interrupt lines.
+     * A PTP reference clock and an AHB reset are needed.
+     * Unlike the A523, the controller does not appear to belong to a power
+       domain.
+     * The TX clock delay field is 5 bits wide, allowing up to 3100ps.
+
+    Add the new compatible and describe those differences.
+
+    Signed-off-by: Jerome Brunet <jbrunet@baylibre.com>
+    Link: https://lore.kernel.org/r/20260731-allwinner-a733-gmac-support-v1-1-d0a8732bfa82@baylibre.com
+
+commit 60801693d47296dbf273edf017a82638ff182c9f
+Author: Jerome Brunet <jbrunet@baylibre.com>
+Date: 2026-07-31T18:30:27+02:00
+
+    net: stmmac: Add support for Allwinner A733 GMAC210
+
+    The A733 GMAC210 is a DesignWare MAC 5.20 using an Allwinner glue close to
+    the A523 GMAC200 already supported by this driver, with the following
+    differences to handle:
+
+    * The glue configuration registers are a dedicated MMIO region of the
+      controller instead of a syscon register. This new register region
+      appears to be in the reset domain of stmmac's main reset. This requires
+      the glue driver to handle the reset rather than letting stmmac deal with
+      it.
+    * The TX clock delay value is 5 bits wide, split over 2 register fields,
+      allowing delays up to 3100ps.
+    * The DMA channels have their own interrupt lines, so the per-DMA-channel
+      interrupt mode is enabled, as the vendor SDK does.
+    * TX LPI clock gating is supported, as the vendor SDK indicates. Follow
+      the PHY capability with STMMAC_FLAG_EN_TX_LPI_CLK_PHY_CAP rather than
+      forcing it on with the deprecated 'snps,en-tx-lpi-clockgating' DT
+      property.
+
+    Unlike the A523, both GMAC instances are supported by the same driver.
+
+    Signed-off-by: Jerome Brunet <jbrunet@baylibre.com>
+    Link: https://lore.kernel.org/r/20260731-allwinner-a733-gmac-support-v1-2-d0a8732bfa82@baylibre.com
+
+commit 7bd2b987bc255efb91fa30e790be00e5d5b3ca2c
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-02T19:35:06+02:00
+
+    pinctrl: sunxi: a733: fix the GPIO withstand voltage encoding
+
+    The A733 GPIO_POW_MOD_SEL register uses a two bit field per bank:
+    0b10 (or 0b00) selects the 3.3V input thresholds, 0b11 selects 1.8V and
+    0b01 enables automatic detection. The driver treated it like the one bit
+    per bank register of the older SoCs, so the bank fields ended up with
+    values that belong to other banks: on the Cubie A7A the 3.3V PB bank was
+    switched to 1.8V thresholds while the 1.8V PC bank stayed at 3.3V.
+
+    Add a bias voltage variant for the two bit layout and use it for the A733
+    main PIO and for the A733 R-PIO, which shares the A523 R-PIO driver.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit d9264e15310fe3bcdfbc0527ea22248578c53eda
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-02T19:35:07+02:00
+
+    clk: sunxi-ng: a733: keep the MSI-Lite bus clocks running
+
+    The MSI-Lite blocks are the bus fabric in front of GMAC0, DMAC0, CE, USB
+    and PCIe. Nothing references their clocks, so clk_disable_unused() gates
+    them and register accesses to the peripherals behind them return zeros:
+    DMA transfers time out and the GMAC MDIO bus reads 0x0000 for every PHY
+    register. Mark the MSI-Lite bus, AHB and MBUS gates as critical.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 44ae08618267e42dcc8b4fbcdeff47ef1a2a687b
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-02T19:35:08+02:00
+
+    arm64: dts: allwinner: a733: add the RTC and the PRCM peripherals
+
+    Describe the R-CCU, R-PIO, RTC, NMI interrupt controller, PCK-600 power
+    controller and the three R-I2C controllers. The 32 kHz and 16 MHz
+    oscillators come from the RTC block, so replace the fixed-clock
+    placeholders with the RTC clock outputs and feed the CCU losc fanout
+    from there as well.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 3ce4cf311f0710dd94f68dec3839f0bc8ed2094b
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-02T19:35:09+02:00
+
+    arm64: dts: allwinner: a733: add DMA, UART, I2C and SPI controllers
+
+    Add the DMA controller and the remaining UART, I2C and SPI controllers,
+    with the DMA request lines taken from the user manual. Hook the R-I2C
+    controllers up to the DMA controller as well.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 90b36adf013e3e1af5b3c96ea8c5aba7eb5ae03c
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-02T19:35:10+02:00
+
+    arm64: dts: allwinner: a733: add MMC1, MMC2 and GMAC0
+
+    Add the SDIO and eMMC hosts and the GMAC210 Ethernet controller.
+
+    The GMAC glue registers sit inside the controller's own reset domain and
+    the glue driver writes them right after deasserting the "stmmaceth"
+    reset, before stmmac releases the "ahb" one. Map "stmmaceth" to the
+    controller reset and "ahb" to the AXI reset, otherwise the write is lost
+    and the MAC stays in the default internal PHY mode.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 564e84daf23c3e104ffc7c0f35cb1f7553e11957
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-02T19:35:14+02:00
+
+    arm64: dts: allwinner: a733: cubie-a7a: add PMIC, storage, Ethernet and RTC
+
+    Describe the Cubie A7A board peripherals from the v1.10 schematic: the
+    AXP318W PMIC with its regulators and the PIO bank supplies, the microSD
+    slot, the eMMC socket, the SPI NOR flash, the ID EEPROM, the Gigabit
+    Ethernet port, the HYM8563 RTC, the two LEDs and the external 32 kHz
+    crystal for the SoC RTC.
+
+    The PMIC answers at address 0x36 on this board, not at the 0x34 used in
+    the binding example. The DRAM rails (DCDC6, DCDC7, ELDO1) are left with
+    ranges that include both the schematic values and what the boot loader
+    programs, so the regulator core does not move them.
+
+    The Ethernet PHY is not the RTL8211F drawn in the schematic but a Maxio
+    MAE0621A (ID 0x7b744412), which has no driver in the kernel. The generic
+    PHY driver brings the link up with the MAC-side RGMII delays used by the
+    vendor device tree. The PHY needs the reset pulse before it answers on
+    the MDIO bus, so give the node the PHY ID to skip the ID read that would
+    otherwise precede the reset.
+
+    The SPI NOR flash returns corrupted data at 40 MHz, so run it at the
+    8 MHz the vendor tree uses.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 6f622d1bbcfa4fe149a0b42c4855be126250cb35
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-02T22:12:07+02:00
+
+    clk: sunxi-ng: a733: keep the USB bus fabric clock running
+
+    The "ahb-usb-sys" gate feeds the bus fabric in front of the USB2.0 host
+    and OTG controllers. No device node can reference it, so mark it
+    critical like the other fabric gates instead of letting
+    clk_disable_unused() take the controllers off the bus.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 40f97d77bb3170f915a8b914d33d7219285807c6
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-02T22:12:07+02:00
+
+    clk: sunxi-ng: a733: the USB reference clocks have a gate
+
+    USB0_USB1_REF_CLK_REG and USB2_U2_REF_CLK_REG carry a gate in bit 31
+    next to the source mux. The first one is enabled out of reset, which
+    hid the omission; the second one is not, so the USB2 PHY of the USB3
+    controller never got its reference clock.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit c0c0eba96df643b78f7d403d4b616fa4817e7fce
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-02T22:12:08+02:00
+
+    dt-bindings: clock: add the Allwinner A733 SerDes subsystem CCU
+
+    The SerDes subsystem of the A733 hosts the USB3 and the PCIe controller.
+    Its top level registers gate their bus clocks, select whether the USB3
+    controller takes its PIPE clock from the combo PHY or from the USB2 side
+    and hold the reset of the USB2 PHY that belongs to the USB3 controller.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit a2e0df8a0ee05ff2e62e9119a7e450b0a3b831be
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-02T22:12:08+02:00
+
+    clk: sunxi-ng: add the Allwinner A733 SerDes subsystem CCU
+
+    Describe the USB3 part of the A733 SerDes subsystem top registers: the
+    AHB and AXI clock gates of the controller, the PIPE clock source mux and
+    the reset of the controller's USB2 PHY. Without the gates the controller
+    registers are not reachable, and without the PIPE mux pointing at the
+    USB2 side a controller without an attached combo PHY never leaves soft
+    reset.
+
+    The registers are only reachable with the subsystem bus clocks running
+    and its reset released, so the driver takes those from its own node.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit d42969b8d0c2fe167b7ee210bee14b5d5b368213
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-02T22:12:08+02:00
+
+    dt-bindings: phy: sun50i-a64-usb-phy: add the A733 with its third PHY
+
+    The A733 has the usual pair of USB2 PHYs plus a third one that belongs
+    to the USB3 controller. Its PMU registers live in the USB3 application
+    register block, it has its own reference clock and its reset is
+    provided by the SerDes subsystem. Allow the extra entries for the A733
+    compatible, plus the power domain of the USB3 controller which the
+    block sits in.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit f22eef8a1a6046f52849464991e9da1268e2adac
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-02T22:12:09+02:00
+
+    phy: sun4i-usb: request the PHY resets shared
+
+    On the A733 the reset that releases the USB2 PHY of the USB3 controller
+    is also toggled by the controller glue, so an exclusive request from the
+    PHY driver makes one of the two probes fail. The driver only ever
+    deasserts the reset in init and asserts it in exit, which a shared
+    request preserves for the existing single user case.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 990d1ec7236ee11b99eb04273a9f056fecc49989
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-02T22:12:09+02:00
+
+    dt-bindings: usb: generic-ehci/ohci: add the Allwinner A733
+
+    The A733 host controllers are the same as on the A523, they just get
+    their own compatible string as a fallback for future differences.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 8739a0e3bc87ed6e5d322643692a26ee778e6dc4
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-02T22:12:09+02:00
+
+    dt-bindings: usb: add the Allwinner A733 DWC3 glue
+
+    The A733 USB3 controller needs its AHB, AXI, reference, suspend,
+    microframe, UTMI and PIPE clocks plus a bus reset before its registers
+    respond. The DWC3 core only knows a subset of those, so describe a glue
+    node that owns all of them with the controller as a child.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit edc911c762b98a68955c1366e352d68f71fe4c81
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-02T22:12:09+02:00
+
+    usb: dwc3: of-simple: add the Allwinner A733
+
+    The A733 glue only has to enable all the clocks of the node and release
+    its reset before the controller core probes, which is exactly what this
+    driver does.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 7d5216243f16995abada53973208ea98c5c04ab9
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-02T22:12:09+02:00
+
+    arm64: dts: allwinner: a733: add the USB controllers
+
+    Add the two USB2.0 host controllers with their PHY, the SerDes subsystem
+    clock controller and the USB3 controller with its own USB2 PHY.
+
+    The USB3 controller is described as a glue node with the DWC3 core as a
+    child because the core does not enable the AXI and microframe clocks.
+    With those gated the first register access hangs the whole SoC. The
+    controller is limited to high speed since the combo PHY is not described
+    yet; the PIPE clock is taken from the USB2 side instead.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 3a7207b830509ac22aa7a79d528ec1ce583c92a9
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-02T22:12:09+02:00
+
+    arm64: dts: allwinner: a733: cubie-a7a: enable USB and the Wi-Fi module
+
+    Enable the two USB2.0 hosts and the USB3 controller. The FCU760K Wi-Fi
+    and Bluetooth module (AIC8800D80) hangs off an FE1.1S hub on the USB2
+    port of the USB3 controller, so the controller runs in high speed mode
+    with the PIPE clock taken from the USB2 side and the UTMI and PIPE
+    clocks at the rates the vendor tree uses. The module's 3.3 V switch and
+    its chip enable are GPIO controlled and modelled as always-on regulators.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 4786cb522b261d6edb9a50f402ea49221d2622ba
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-03T07:01:31+02:00
+
+    dt-bindings: clock: sun60i-a733-serdes-ccu: add the PCIe gate and a syscon
+
+    The SerDes subsystem also gates the bus clocks of the PCIe controller,
+    and the combo PHY driver has to flip a couple of its registers, so
+    expose the block as a syscon as well.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 592d9e56785d84ef280d3694cf466c4ec3bb9fec
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-03T07:01:31+02:00
+
+    clk: sunxi-ng: sun60i-a733-serdes: add the PCIe gate and register a syscon
+
+    The three PCIe gating bits are always switched together, so model them
+    as one gate. Register the register block as a syscon from the driver,
+    because the generic syscon path cannot map a region a clock driver
+    already claimed.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit a046c865b721d361524e03215c548902954ca0fe
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-03T07:01:32+02:00
+
+    dt-bindings: phy: add the Allwinner A733 SerDes combo PHY
+
+    The A733 SerDes subsystem contains two Cadence combo PHYs behind an
+    Allwinner wrapper. Describe the second one, which serves the PCIe
+    controller.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 95fbcbe90d9796086b66ae3e3aac33c8907525c9
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-03T07:01:32+02:00
+
+    phy: allwinner: add the A733 SerDes combo PHY driver
+
+    Bring up the second combo PHY of the A733 in PCIe mode. The Cadence PHY
+    register values are the ones the vendor kernel programs, the wrapper
+    part enables the reference clock, routes the lane to the PCIe controller
+    and waits for the PMA to report ready. USB3 mode is not covered yet.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 7dba0266010dc6a80af87ae1ddd3113892c79811
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-03T07:01:32+02:00
+
+    dt-bindings: PCI: add the Allwinner A733 PCIe host controller
+
+    The A733 integrates a single lane DesignWare PCIe controller. Next to
+    the DBI space it has a block of application registers which start link
+    training and carry the INTx and link state interrupts.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit e8d194b9218145cf686917f7498bd4a9814ea63c
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-03T07:01:32+02:00
+
+    PCI: dwc: add the Allwinner A733 host controller glue
+
+    The controller needs its clocks, resets, power domain and the combo PHY
+    brought up before the DBI space responds, and link training is started
+    through an application register. The INTx interrupts arrive together
+    with the other system information interrupts, so demultiplex them into
+    their own domain. MSIs use the controller's built-in MSI logic.
+
+    Two details are worth spelling out. The slot supply is switched by the
+    controller rather than left always on, so it has to be turned on while
+    PERST# is still asserted and given time to settle before the reset is
+    released. And the CCU brings the AXI slave port up faster than the
+    600 MHz it boots at, while the controller is specified for 400 MHz, so
+    ask for that rate before the clocks are enabled.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 40940fe5127fad518dd8dacaca81efecc957cac5
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-03T07:01:32+02:00
+
+    arm64: dts: allwinner: a733: add the PCIe controller and its PHY
+
+    Describe the single lane PCIe controller together with the second combo
+    PHY of the SerDes subsystem that it uses. The INTx interrupts come out
+    of the controller's system information interrupt, hence the nested
+    interrupt controller.
+
+    The master port is 32 bit, so restrict the DMA window to the first
+    memory bank. Without that a device is handed addresses above 4 GB and
+    its transfers land somewhere else.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 2fa9c414569c3dd824bc97d8cc55b9b605d3d797
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-03T07:01:33+02:00
+
+    arm64: dts: allwinner: a733: cubie-a7a: enable the PCIe slot
+
+    The board routes the lane to an M.2 socket. Its 3.3 V rail is switched
+    by PE11 and is left for the controller to turn on as part of the reset
+    sequence, PERST# is PE13, and CLKREQ# and WAKE# sit on the dedicated pin
+    functions of PE14 and PE12.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 991d8854f28f8049ed454bcbf2726c74c06554a5
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-03T08:44:18+02:00
+
+    clk: sunxi-ng: a733: feed the GPU bus gate from the GPU AHB gate
+
+    The GPU register block only answers once both the GPU bus gate (0xb24) and
+    the GPU AHB sub-system gate (0x5c0 bit 7) are open. Nothing references the
+    AHB gate, so clk_disable_unused() closes it and the powervr driver then
+    reads an all-zero BVNC and gives up.
+
+    Make the AHB gate the parent of the bus gate so enabling the "sys" clock
+    opens both, the same way the SerDes AHB gate sits in front of the SerDes
+    sub-system clocks.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 009acd76a2570856cf580621e0e22970c3571c18
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-03T08:44:19+02:00
+
+    dt-bindings: gpu: img: add the Allwinner A733 BXM-4-64
+
+    The Allwinner A733 integrates an Imagination BXM-4-64 MC1 GPU. Add the SoC
+    specific compatible in front of the generic BXM-4-64 one.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 920452bad6857c83abad9085614b24b555edc4ba
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-03T08:44:19+02:00
+
+    arm64: dts: allwinner: a733: add the GPU node
+
+    The A733 has an Imagination BXM-4-64 MC1 GPU behind two power domains: the
+    top level one feeds the register block, the core one the shader cluster.
+    The register block is on the GPU AHB bus, so the "sys" clock is the GPU bus
+    gate, "mem" the MBUS gate and "core" the GPU clock itself.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 57ec9e13356c278571b291642d342e45387bb28a
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-03T08:44:19+02:00
+
+    arm64: dts: allwinner: a733: cubie-a7a: enable the GPU
+
+    The GPU is powered from DCDC4 of the PMIC. The power controller has no way
+    to name a supply for its domains yet, so keep the regulator on; otherwise
+    it is switched off as unused before the GPU probes.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 40daf8cfe1547ac91901be20de665e1b35973802
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-03T10:47:59+02:00
+
+    dt-bindings: clock: add the Allwinner A733 CPU clock controller
+
+    The A733 clocks its two CPU clusters and the DSU from a block separate
+    from the CCU. It holds a linear PLL for each of the three, a generic
+    backup PLL, and a clock selector per consumer that can also fall back to
+    the oscillator or to a peripheral PLL output.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 58c9ac559bab7cdc02fe0f057d31d6a75085ab64
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-03T10:47:59+02:00
+
+    clk: sunxi-ng: add support for the A733 CPU clock controller
+
+    The CPU clocks of the A733 sit in a block of their own. The cluster and
+    DSU PLLs are of a "linear" kind not seen in the CCUs so far: they run
+    straight off the oscillator with an 8-bit multiplier, the only divider
+    lives in the consumer's clock register, and new factors have to be
+    latched with an update bit before the PLL relocks. Model them with a
+    small set of clock ops here rather than stretching one of the generic
+    PLL types.
+
+    The backup PLL is a regular one and is left to the NKMP code. Each
+    consumer is a mux, which has to run from something else while its PLL
+    relocks. The manual offers three backup sources per cluster: the 26 MHz
+    oscillator, the backup PLL and a periphery PLL output. Pick the
+    periphery PLL, 1.2 GHz for the cores and 600 MHz for the DSU. The
+    oscillator would leave the whole cluster at 26 MHz for the duration of
+    the relock, which is slow enough that an interrupt arriving in that
+    window can keep its softirq looping for good, so the mux is never
+    switched back and the cluster stays there.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 063ca32a382d81780230150a78e09681d9c4111d
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-03T10:47:59+02:00
+
+    dt-bindings: nvmem: add the Allwinner A733 SID
+
+    The A733 SID holds its efuse contents at the same offset as the A64 one,
+    including the DVFS code cpufreq uses to pick the voltage table.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 04d4e9d8a6ed1b6eee59d0111c285c4ffad27f4c
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-03T10:48:00+02:00
+
+    dt-bindings: opp: add the Allwinner A733 operating points
+
+    The A733 selects its CPU voltage table from a code in the efuse, like
+    the SoCs already covered by this binding.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit b0285c6ba3c11e19febe40f48515d0348b9b9e96
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-03T10:48:00+02:00
+
+    cpufreq: sun50i: add support for the Allwinner A733
+
+    The A733 stores a DVFS code in bits 8-15 of its efuse word, with a copy
+    in bits 16-23 that is used when the first field is blank. The vendor
+    kernel maps the codes to nine voltage tables, which become the speed bin
+    index here; the two codes without a table of their own share the one of
+    their base code.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit ab393ebdbe2376d9bbb1b70132a583bb7cb50975
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-03T10:48:00+02:00
+
+    arm64: dts: allwinner: a733: add CPU DVFS support
+
+    Add the CPU clock controller, the SID with the DVFS code and the
+    operating points of both clusters, taken from the vendor tables for a
+    26 MHz oscillator.
+
+    The DSU shares the little cluster supply and has no scaling of its own
+    yet, so it is parked at 780 MHz, the highest rate every speed bin runs at
+    the lowest voltage of that supply. Boot firmware leaves it at whatever it
+    picked for the cores, which is not safe once the cores scale down.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 6a8554539545adbcf5fd0a0f296554e24da027dd
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-03T10:48:00+02:00
+
+    arm64: dts: allwinner: a733: cubie-a7a: enable CPU DVFS
+
+    DCDC5 feeds the little cluster and DCDC3 the big one. The vendor tables
+    go up to 1.05 V for the top operating points, and the converters ramp at
+    250 uV/us; without the ramp delay the clock is raised before the voltage
+    has settled and the big cluster hangs at 2 GHz.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 3929715606e63a8d51aec94af9f0e9641cc63016
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-03T15:33:24+02:00
+
+    dt-bindings: watchdog: sunxi: add the A733 watchdog
+
+    The A733 watchdog has the same registers as the A523 one, at the same
+    offsets, so it uses that compatible as a fallback.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 5b3de567c8ec8f015fa03c996e9b2d45592be2bf
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-03T15:33:24+02:00
+
+    arm64: dts: allwinner: a733: add the watchdog
+
+    It is what resets the system, from the firmware and from U-Boot alike, so
+    it has to be in the tree that U-Boot shares with the kernel.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit adbc82609433d619d8f5dae50203c7c1328cb54a
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-08-22T07:10:53+02:00
+
+    mmc: sunxi: Use readl_poll_timeout()
+
+    Replace open-coded register polling loops with the common helper.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 0e9cd047ff7da8ba721892c67d18fe7a247f540d
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-08-22T07:10:53+02:00
+
+    mmc: sunxi: Name cleared IDMA status bits
+
+    Replace the raw status value with the existing bit definitions.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 85a2b91733209844779da6ff39a375706c2aae94
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-08-22T07:27:10+02:00
+
+    mmc: sunxi: Propagate clock phase errors
+
+    Stop clock setup when either phase clock rejects its requested phase.
+
+    Fixes: f2cecb70941c ("mmc: sunxi: Factor out clock phase setting code into a helper function")
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 795fe5a410d84035f4193b3c75988d2e13dd7823
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-08-23T15:23:11+02:00
+
+    mmc: sunxi: Double the module clock for UHS DDR50
+
+    The new timing mode requires a doubled module clock for every DDR
+    timing, but the internal divider was only set up for MMC DDR52. Cover
+    UHS DDR50 as well, so the delay-chain tuning path clocks it correctly
+    once boards enable signal voltage switching.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit aa6a71b02723af03f3074c528efb745eadebf6a6
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-08-22T07:11:01+02:00
+
+    mmc: sunxi: Add A523 clock phases
+
+    The A523 v5p3x controller uses register-selected drive and sample
+    phases. Program the SDK defaults when the card clock changes.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 8572d886261288b292353f111894983fc856ba61
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-08-22T07:11:19+02:00
+
+    mmc: sunxi: Add A523 delay-chain tuning
+
+    Switch A523 SDR50, SDR104 and HS200 to 1x mode and scan the sampling
+    delay. Match the SDK scan parameters and FIFO threshold settings. Keep
+    older generations on their existing timing paths.
+
+    DDR50 keeps using the 2x timing mode and its phase settings: the
+    sampling scan finds no working delay at all in DDR mode, while the
+    phase table works, and both were checked on a Cubie A5E.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 9300bb254dfc8dcd436e1134ad9141092674cdb1
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-03T22:21:39+02:00
+
+    dt-bindings: mmc: sunxi: the A733 controller is the A523 one
+
+    The A733 MMC controllers are the same generation as the A523's, with the
+    clock phases of the new timing mode, so they fall back to that compatible
+    rather than the D1's.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 2e52b4eddbc1987d43d10f2292f1b1b7bfa23e6d
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-03T22:21:39+02:00
+
+    arm64: dts: allwinner: a733: fall back to the A523 MMC controller
+
+    With the D1 fallback the driver left the new timing mode's clock phases at
+    their reset values, and an SD card at 50 MHz suffered data errors every
+    few minutes until the file system gave up. The A733 controllers are the
+    A523 generation, which the driver knows the phases for.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 746d1e91efe499f59bdb07be62322c972ce2dc4a
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-04T11:43:35+02:00
+
+    dt-bindings: thermal: sun8i-ths: add the Allwinner A733
+
+    The A733 controller follows the H6 register layout and takes a bus clock
+    and a reset like the SoCs after it, plus a second clock which feeds the
+    conversions and comes from the GPADC.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit cddfae5f0aa138439f47b7d26834474cf8ea8241
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-04T11:43:35+02:00
+
+    thermal/drivers/sun8i: add support for the Allwinner A733
+
+    The A733 has five sensors, one each in the big cluster, the DRAM
+    controller, the NPU, the little cluster and the GPU, in that order.
+
+    Two things set it apart from the SoCs already supported here. Its
+    register value falls as the temperature rises, and the curve is
+    described by two straight lines rather than one, so give it a conversion
+    of its own. And the analogue side is fed by the GPADC clock, without
+    which the controller is configured and calibrated but never produces a
+    sample, so ask for that clock as well.
+
+    The calibration data is laid out as the ambient temperature of the
+    factory test followed by what each sensor read at that temperature, as
+    12-bit fields packed back to back.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 0bb7448fa6430e5e277148ac237b48a8a1207233
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-04T11:44:05+02:00
+
+    arm64: dts: allwinner: a733: add the thermal sensor
+
+    The controller carries five sensors and needs the GPADC clock next to
+    its own, plus the calibration the factory left in the efuse.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 40e748b37d5a642264d8c6f76c9a6db741c4f886
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-04T11:44:05+02:00
+
+    arm64: dts: allwinner: a733: slow the CPUs down when they get hot
+
+    Give the two cluster sensors trip points and let them lower the CPU
+    frequency, and describe the other three so their readings are available.
+
+    The board has no fan and no heatsink, and a load on all eight cores
+    reaches 90 degrees in under a minute, so without this the only thing
+    standing between a build and a reset is an artificial frequency cap.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 9abc8a24a8e8ca6e52d93e1865559cae00c83c5c
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-02-15T19:44:55+01:00
+
+    clk: sunxi-ng: de2: Fix Display Engine 3.3 definitions
+
+    Positions of clocks and resets changed when version 3.3 was introduced.
+    However, old positions still work, just by luck.
+
+    Note that DE 3.3 actually has only one bus clock, which is shared among
+    all cores, even though it is named BUS_MIXER0.
+
+    Fix Display Engine 3.3 resets and clocks according vendor driver.
+
+    Fixes: be0e9a372787 ("clk: sunxi-ng: ccu: add Display Engine 3.3 (DE33) support")
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 67b22d7dc83194f51bd0caba0058895c508859b5
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2025-09-27T12:51:45+02:00
+
+    clk: sunxi-ng: de2: Export register regmap for DE33
+
+    DE33 clock pre-set plane mapping, which is not something that we want
+    from clock driver. Export registers instead, so DRM driver can set them
+    properly.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 671981375c5d89172b09f002936fcdf23bd0964e
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2025-09-27T09:53:01+02:00
+
+    drm/sun4i: Add support for DE33 CSC
+
+    DE33 has channel CSC units (for each plane separately) so pipeline can
+    be configured to output in desired colorspace.
+
+    Reviewed-by: Chen-Yu Tsai <wens@kernel.org>
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 59d05aa55104484a772dacb60ad052aa44862cbe
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2025-10-02T21:29:05+02:00
+
+    drm/sun4i: vi_layer: Limit formats for DE33
+
+    YUV formats need scaler support due to chroma upscaling, but that's not
+    yet supported in the driver. Remove them from supported list until
+    DE33 scaler is properly supported.
+
+    Reviewed-by: Chen-Yu Tsai <wens@kernel.org>
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit e8934af42020219d47d90fc217ddbe6867a33343
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2025-11-15T14:17:13+01:00
+
+    dt-bindings: display: allwinner: Add DE33 planes
+
+    Allwinner Display Engine 3.3 contains planes, which are shared resources
+    between all mixers present in SoC. They can be assigned to specific
+    mixer by using registers which reside in display clocks MMIO.
+
+    Add a binding for them.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit e179154d99f73ea0eed02f823200b4bb768006b2
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-18T13:26:46+02:00
+
+    drm/sun4i: Add DE33 shared plane driver
+
+    DE33 makes its plane channels shared resources that mixers select through
+    routing registers in the display clock block. The existing mixer-local
+    plane initialization cannot represent that topology.
+
+    Add a component that owns the shared plane register space, programs the
+    default channel-to-mixer mapping and creates each mixer's DRM planes
+    from that mapping.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 9eeb1b8de1261126602f2ed3db380a173e338276
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2025-11-15T14:24:06+01:00
+
+    dt-bindings: display: allwinner: Split H616 DE33 layer reg space
+
+    As it turns out, current H616 DE33 binding was written based on
+    incomplete understanding of DE33 design. Namely, planes are shared
+    resource and not tied to specific mixer, which was the case for previous
+    generations of Display Engine (DE3 and earlier).
+
+    This means that current DE33 binding doesn't properly reflect HW and
+    using it would mean that second mixer (used for second display output)
+    can't be supported.
+
+    Remove layer register space, which will be represented with additional
+    node, and replace it with phandle, which will point to that new, shared
+    node. That way, all mixers can share same layers.
+
+    There is no user of this binding yet, so changes can be made safely,
+    without breaking any backward compatibility.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit feb909178ac6ceba83862ea1d120776304777d3d
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2025-09-27T11:04:09+02:00
+
+    drm/sun4i: Switch DE33 to split plane bindings
+
+    The shared plane driver and split register resources are now in place.
+    Switch DE33 mixer discovery to the new bindings and remove the legacy
+    per-mixer plane setup.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit f51511c3c54099634e9ab2730d9f22e8482f3460
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-05-10T15:24:08+02:00
+
+    dt-bindings: display: Add H616 display engine compatibles
+
+    Allwinner H616 contains a display engine 3.3. It features two mixers and
+    four TCONs (2x LCD, 2x TV). Supported outputs are LCD, LVDS, HDMI and
+    CVBS.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 8fca9f9ff2cc90b28095737c70286d8dfbc9c1d3
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-05-10T15:33:01+02:00
+
+    drm/sun4i: Add support for H616 TCON TOP
+
+    TCON TOP in H616 is similar to R40, with the exception of missing DSI.
+
+    Add support for it.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 848f69b76ea7adac9ecea4f64f4fe8ccdd4d5503
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2024-02-27T22:29:52+01:00
+
+    drm/sun4i: tcon: Add support for R40 LCD
+
+    R40 TCON LCD supports LVDS output. It shares the mux function with
+    TCON TV, so use the same set_mux callback. Add support for it.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 78c201bce018ba642ce418cb44e278578a80947a
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2025-09-30T18:57:00+02:00
+
+    drm/sun4i: Add H616 TCON TV support
+
+    It needs additional quirk to enable HDMI pads.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 48cf34bd221ee78816e0f9104dbafa3261d372b2
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2025-09-30T18:59:51+02:00
+
+    drm/sun4i: Add support for H616 HDMI PHY
+
+    It needs separate configuration table, but in general, it's just
+    standard combination of Synopsys HDMI controller and PHY.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit f76cdbccf9b6bf2f878d142c0f2dc7ac60a1a181
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2025-09-23T17:15:46+02:00
+
+    drm/sun4i: Add compatible for H616 display engine
+
+    Enable H616 display engine pipeline by adding respective compatible.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 5c6908f0f82392cd1176257471e1d0c47613303c
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2025-09-23T17:08:11+02:00
+
+    arm64: dts: allwinner: h616: Add display pipeline
+
+    H616 contains a display engine 3.3 with two mixers and four TCONs.
+    Add the display pipeline DT nodes for it.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 526a6d2fa9a7660eafa9edabf44fe52120f95da5
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2025-03-16T10:26:29+01:00
+
+    arm64: dts: allwinner: h616: Enable HDMI on several boards
+
+    Now that H616 display pipeline is added, enable HDMI on several boards.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 1b915bbb414c71aea1065791c47fe31e679c0b1b
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-19T15:11:29+02:00
+
+    dt-bindings: net: sun8i-emac: Add H616 EMAC1 compatible
+
+    H616 has a second EMAC whose clock configuration register lives at a
+    different offset in the system control block, so it cannot claim
+    compatibility with the A64 EMAC.
+
+    Add a dedicated compatible for it.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit db986c2e30c7a55785ffd4c0ec1d2250129bf0c6
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-19T15:12:04+02:00
+
+    net: stmmac: dwmac-sun8i: Add support for H616 EMAC1
+
+    The second H616 EMAC uses the clock configuration register at offset
+    0x34 in the system control block instead of 0x30. Add a variant with
+    the correct register field. Capabilities otherwise match the A64 EMAC.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 4d3670d0206f54bfb9355879a10f379d5c85d500
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-19T15:12:45+02:00
+
+    arm64: dts: allwinner: h616: Add second Ethernet MAC
+
+    H616 provides a second EMAC instance on the PA pin bank. Describe the
+    controller and its RMII pin group so boards wired to EMAC1 can enable it.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 0b3e0d7c9a40f42fa88a011d393ae56a57f3406f
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-18T13:27:12+02:00
+
+    arm64: dts: allwinner: x96-mate: Enable Ethernet
+
+    The X96 Mate routes its external RMII PHY to H616 EMAC1. Enable that
+    controller with the board-specific PHY supply and delay values.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit e98c74b60445aa991572d0983610a622de7bae98
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-18T13:27:23+02:00
+
+    arm64: dts: allwinner: x96-mate: Ignore microSD card detect
+
+    The board card-detect signal is unreliable and prevents boot media from
+    being detected. Poll for the non-removable state instead so the microSD
+    slot remains usable.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 5ede32b86ce9a3bc0024c5cd6197891d36d85850
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-03-14T12:27:54+01:00
+
+    drm/sun4i: scaler: Use bulk writes for coefficients
+
+    Write each scaler coefficient table as one block. This reduces
+    register-map overhead and makes the programming sequence explicit.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 91f3766357b308e445dc9b30b7d17adda0d7cd10
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-03-14T12:41:12+01:00
+
+    drm/sun4i: scaler: Refactor coefficient offset calculation
+
+    Return the coefficient-table offset directly instead of calculating an
+    index and multiplying it at each call site. This removes repeated
+    arithmetic and simplifies both scaler implementations.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 6d92ea3d9d54654451a5b6c74d11f9149e099893
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-03-14T16:52:18+01:00
+
+    drm/sun4i: mixer: Configure YUV scanline limits per channel
+
+    Display Engine channels can have different YUV scaler line-buffer
+    limits. Replace the single mixer-wide limit with one value per VI
+    channel and use the matching value during plane checks.
+
+    The per-channel array lives in struct sun8i_layer_cfg, so MAX_CHANNELS
+    has to move from the planes header into the mixer header. Grow it to 9
+    while at it, to cover the H616 layout of three VI channels plus UI
+    channels at physical indexes 6 to 8.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit bef00367424ad00ac745549cde6c8626e129fd3f
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-03-14T17:33:48+01:00
+
+    drm/sun4i: mixer: Add RGB scanline sizes
+
+    With DE33, RGB scanline sizes can differ between VI scalers.
+
+    Implement support for that.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 828748ba7fa05a21a238e830dd94b9d53db229fa
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-03-14T14:41:44+01:00
+
+    drm/sun4i: mixer: Describe scaler types per channel
+
+    A scaler-presence bitmask cannot distinguish the VSU10, edge-detection and
+    VSU8 implementations found from DE3 onward. Replace it with a per-channel
+    scaler-type array while retaining an explicit no-scaler value.
+
+    Keep VI YUV format exposure tied to the presence of a scaler because
+    subsampled formats require chroma upsampling.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 7ea147cd028a6b35cee2bec3c7f61f555782a68b
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-03-14T14:58:01+01:00
+
+    drm/sun4i: vi scaler: Add edge-detection support
+
+    DE3 introduces a VI scaler variant with edge detection. Describe the new
+    scaler type and program its direction, edge and angle controls.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 1b0363efbb47608746d9e14c1e808ed89aad6edc
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-03-14T15:37:21+01:00
+
+    drm/sun4i: vi scaler: Add support for VSU8 type
+
+    VSU8 type of VI scaler first appeared with DE33. It seems to be stripped
+    down version of VSU10.
+
+    Add support for it.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 3480fef64fb700710ca7612ce99361b9b742a169
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-03-14T20:23:45+01:00
+
+    drm/sun4i: mixer: Remove read-modify-write operations
+
+    Display Engine registers do not provide reliable readback, so
+    read-modify-write accesses can occasionally use a stale value. One mixer
+    update is redundant with the preceding full write and the other only
+    preserves bits that are always zero. Replace both with complete writes.
+
+    Fixes: 1f8a21af2171 ("sun4i/drm: sun8i: use mode_set engine callback")
+    Fixes: a28175894415 ("drm: sun4i: de2/de3: refactor mixer initialisation")
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit dd3290a2dcd3516839bd93b96cc5017b80ba720f
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-03-14T20:37:20+01:00
+
+    drm/sun4i: csc: Move DE3 enable control to the mixer
+
+    DE3 exposes the CSC enable bits in the blender register block, so the
+    mixer should own them. Keeping the control in the CSC helper also
+    requires unreliable read-modify-write accesses to DE registers.
+
+    Enable every CSC unit from the mixer and let each unit's coefficients
+    select bypass or conversion, matching the vendor driver.
+
+    Fixes: c50519e6db4d ("drm/sun4i: Add basic support for DE3")
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 7346b1bb05fffb2b16bb4f1260f364d443deb0bf
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-03-15T11:15:14+01:00
+
+    drm/sun4i: mixer: Simplify initialization
+
+    Deasserting the mixer reset already clears all unit enable bits. Remove
+    the redundant initialization loop that writes zero to each unit.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 049f568cc072786e9467c84ae6c94d1f60813144
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-18T13:29:01+02:00
+
+    drm/sun4i: Add register shadow helper
+
+    Display Engine registers are unsafe to read and later hardware revisions
+    update them through an RCQ DMA engine. Keep a software shadow for each
+    register region so callers can always express complete writes.
+
+    For engines without hardware RCQ, copy the shadowed regions to MMIO
+    at the end of the atomic commit. This establishes the same write-only
+    interface for both update mechanisms.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit bbedd477fc76be928ef790bbf63d0c12363f6028
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-18T13:29:41+02:00
+
+    drm/sun4i: Convert VI planes to register shadows
+
+    VI plane updates currently write registers while preparing an atomic
+    state. That cannot work with DE33 RCQ, which must submit a complete
+    write-only register image at commit time.
+
+    Allocate shadow regions for each VI channel and its FCC block, and replace
+    plane register writes with shadow writes. The mixer commit helper flushes
+    those regions on engines without hardware RCQ.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit af2ba3ae31d621d3644d3c17576cefaa817fe8fb
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-18T13:29:54+02:00
+
+    drm/sun4i: Convert UI planes to register shadows
+
+    Route UI plane state through the register-shadow helper so all plane
+    types are written only at atomic commit time and can later share the
+    hardware RCQ submission path.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit b8c01948e514962d11396ef550877afa469570a4
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-18T13:31:18+02:00
+
+    drm/sun4i: Convert VI processing blocks to register shadows
+
+    VI plane updates also program their scaler and channel CSC blocks. Leaving
+    those writes on regmap would make a plane update partially bypass RCQ
+    and could expose mixed old and new state.
+
+    Give each enabled VI scaler and CSC its own shadow region and route
+    coefficient and control writes through it. The conversion covers DE2,
+    DE3 and DE33 register layouts.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 972d590d827f3cb5f83699c0648fc922641f51b7
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-19T16:12:14+02:00
+
+    drm/sun4i: Convert UI scalers to register shadows
+
+    UI plane scaling still writes its control and coefficient registers
+    directly. Add a shadow region for each UI scaler and use the VI scaler
+    shadow on DE33, where UI channels are backed by VSU8 blocks. Scaler
+    registers are now addressed relative to their shadow region, so drop
+    the base argument from the scaler macros.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 14c3dcc63fe5ecd8e9a2c416d7eb7d830047094a
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-19T16:12:42+02:00
+
+    drm/sun4i: Drop layer regmap plumbing
+
+    All layer, scaler and CSC registers are written through their register
+    shadows now, so the regmap passed to the layer init functions and the
+    planes MMIO regmap have no users left. Remove them.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 399cd9143577333327dd5046734e8a6c85b19989
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-19T16:13:52+02:00
+
+    drm/sun4i: Add hardware RCQ submission for DE33
+
+    DE33 uses a register command queue to latch display state
+    atomically. Extend the register-shadow helper to build an RCQ head list,
+    copy dirty regions into 32-byte-aligned coherent staging blocks and
+    trigger the queue at atomic commit. Register offsets are relative to
+    the DE bus window.
+
+    The queue follows the vendor update protocol: wait until the previous
+    fetch was consumed before touching the head list, gate fetches while
+    the staging memory is inconsistent, and retire consumed dirty flags so
+    a spurious refetch applies nothing. If the hardware never consumed the
+    previous update, fall back to writing the registers with the CPU. An
+    engine sync hook exposes the same wait to other update sources sharing
+    the fetch engine, like the writeback queue.
+
+    Convert mixer-global and blender state to the same shadow interface. Older
+    engines retain the software fallback, which writes dirty shadow regions
+    to MMIO at the end of the commit. No display-engine state is read back
+    or updated with read-modify-write cycles.
+
+    Blender registers are now addressed relative to their shadow region, so
+    drop the base argument from the blend macros. The few registers outside
+    shadow regions use writel() directly.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 40e684eee378ecb012cb05d205cd886c4caa8bdc
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-19T16:14:15+02:00
+
+    drm/sun4i: Drop mixer regmaps
+
+    Mixer-global and blender state is written through register shadows and
+    the remaining top and double-buffer registers use writel() directly, so
+    the mixer and top regmaps have no users left. Remove them.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit f7aac4fe1dae9718d501abafa14b4b5aeb88ab28
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-18T13:34:35+02:00
+
+    drm/sun4i: Enable DE33 plane scalers
+
+    Describe the H616 scaler attached to each routed VI and UI
+    channel. Channel 0 uses the edge-detection VSU10 variant while the
+    remaining channels use VSU8.
+
+    This also exposes YUV formats on DE33 VI planes now that their required
+    chroma upsampling path is available.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 4001e30cae18cc843229c998c01ef3af9a2c68a7
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-19T14:59:34+02:00
+
+    drm/sun4i: Use layer alpha for VI formats without pixel alpha
+
+    Formats without pixel alpha must select layer alpha mode. Otherwise the
+    alpha bits of the selected fetch layout are interpreted as per-pixel
+    alpha. This is needed for formats which have no native fetch layout and
+    must reuse an alpha-bearing one, like XRGB2101010.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 7776463a92dad127181b32f4d2d740a405646c05
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-12T22:01:34+02:00
+
+    drm/sun4i: de3: Add XRGB2101010 support
+
+    Use the ARGB2101010 fetch layout with layer alpha for XRGB2101010.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 53cd20afdeee293a0a5792f88c67b7aaa3a05934
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-12T22:01:44+02:00
+
+    dt-bindings: display: Add Allwinner DE3 writeback
+
+    Document the real-time writeback engine found in the H6 display engine.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 2258f159806429286382f3721968b4527b13a834
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-12T22:20:59+02:00
+
+    drm/sun4i: Add DE3 writeback support
+
+    Expose DE3 RT-WB as a DRM writeback connector.
+
+    Support RGB and YUV420 output, scaling and interrupt completion.
+
+    Use the input graph to identify the source mixer and CRTC.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 223b0c7647a63c87288f7dc59fa084c42a78536a
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-12T22:02:03+02:00
+
+    arm64: dts: allwinner: h6: Add display writeback
+
+    Describe the DE3 real-time writeback engine and its connection to mixer 0.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 9f3503ace2581351fd12f0132cbc643b0cbb8e0f
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-18T13:36:32+02:00
+
+    dt-bindings: display: allwinner: Add H616 DE33 writeback
+
+    H616 writeback uses the DE33 RTWB block, a dedicated RCQ register window
+    and routing registers in the display clock controller. Add its compatible
+    and describe the second register range and clock-controller phandle.
+
+    DE33 plane fetch, RCQ and writeback traffic use one IOMMU master rather
+    than independent masters per block. Put the IOMMU attachment on the
+    shared planes node and disallow a separate writeback attachment for
+    H616. Keep the H6 writeback IOMMU requirement unchanged.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit b60eb8c90fc239833b94b1beda08c5a964c45b29
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-19T15:00:16+02:00
+
+    clk: sunxi-ng: de2: Allow H616 writeback routing register access
+
+    The DE33 display clock block also contains the writeback input routing
+    register. Extend the exported regmap window so the writeback driver can
+    program its source mux, and update the comment accordingly.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 1a86d5a46793f658887abca53b0b6d9b6163ea30
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-18T13:36:48+02:00
+
+    iommu: sun50i: Support DRAM above 4 GiB
+
+    H616 boards with 4 GiB of DRAM place the top gigabyte above the 32-bit
+    physical-address boundary, so large display and video allocations can
+    otherwise fail to map.
+
+    The IOMMU emits 32-bit bus addresses and the interconnect wraps them
+    modulo 4 GiB. Accept physical addresses through PHYS_OFFSET + 4 GiB,
+    store their low 32 bits in PTEs and restore the high offset when
+    decoding wrapped addresses below PHYS_OFFSET. Page-table allocations
+    remain constrained to DMA32.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 3df9a07006eb932ef7c808812ba68af63251883d
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-18T13:37:04+02:00
+
+    drm/sun4i: Share the DE33 DMA address space
+
+    All DE33 memory clients share one IOMMU master and must therefore allocate
+    and map buffers through the same device and domain.
+
+    Use the shared planes device as the DRM DMA device, allocate mixer RCQ
+    memory through it and defer writeback RCQ allocation until bind can
+    select that same DMA device.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 991dfa6797e299976c7bbbd89f1907388543dbe7
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-18T13:36:32+02:00
+
+    arm64: dts: allwinner: h616: Add display writeback
+
+    Describe the H616 real-time writeback engine, its RCQ window and its
+    connection to both display mixers. All DE33 memory clients share one
+    IOMMU master, so attach the IOMMU to the shared planes node.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 4e0a8d234033b7318a551c57b693a258c70cf952
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-18T13:37:18+02:00
+
+    drm/sun4i: Add DE33 AYUV plane support
+
+    DE33 VI channels can fetch packed AYUV8888. Advertise the format,
+    classify it as YUV for channel CSC selection and select the packed
+    RGB-style input layout used by this format encoding.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 7e0d564a3906290bd88e428404757d4b48c0d805
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-18T10:44:58+02:00
+
+    drm/sun4i: Use layer alpha for XRGB UI planes
+
+    Formats without pixel alpha must select layer alpha. Otherwise the unused
+    X bits are interpreted as per-pixel alpha and XRGB UI planes become
+    transparent.
+
+    Fixes: 0ee29373f031 ("drm/sun4i: Add alpha property for sun8i UI layer")
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 565fb7a1cace80e7164b69dc05c643ea7c871d01
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-18T12:08:00+02:00
+
+    drm/sun4i: Align VI buffer addresses for subsampled formats
+
+    VI scaler setup aligns source coordinates to the chroma sampling grid and
+    represents the remainder as a scaler phase. Apply the same alignment when
+    calculating buffer addresses.
+
+    Using drm_fb_dma_get_gem_addr() directly can start packed YUV formats in
+    the middle of a macropixel. The hardware then interprets luma bytes as
+    chroma when cropping from an odd horizontal position.
+
+    Fixes: 79ac1c945ab8 ("drm/sun4i: layers: Use drm_fb_dma_get_gem_addr() to get display memory")
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 30d54a19aa58610dddf8e5404d2188278d97f61f
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-12T23:18:55+02:00
+
+    drm/gem: Validate AFBC framebuffer size with its sparse layout
+
+    The generic GEM framebuffer helper calculates linear buffer sizes, which
+    can reject valid AFBC buffers. Skipping validation for AFBC altogether
+    would allow drivers which do not call drm_gem_fb_afbc_init() to accept an
+    undersized object.
+
+    Use the AFBC sparse-layout calculation for AFBC modifiers and retain the
+    linear calculation for all other framebuffers.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 8b36c024947267b97a7e162f72d3f504b4d5c278
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-12T23:19:05+02:00
+
+    drm/gem: Use effective Y210 bpp for AFBC
+
+    Y210 stores 20 bits of component data per pixel in AFBC.
+
+    Use that value for AFBC body size calculations.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 8afde3e468e07ee84dc8565ed2c2c8db0508e021
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-18T13:49:03+02:00
+
+    drm/sun4i: Allocate AFBC framebuffer metadata
+
+    AFBC framebuffers need aligned block geometry and sparse-body size
+    metadata that the generic framebuffer object does not retain. Allocate
+    drm_afbc_framebuffer for AFBC modifiers and initialize it with the GEM
+    AFBC helper.
+
+    Linear framebuffers continue to use the generic GEM framebuffer path.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit a651134af8d6ded9c3f74f3c48707891626c5d73
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-18T13:55:05+02:00
+
+    drm/sun4i: Add AFBC decompressor register support
+
+    DE3 and DE33 expose compatible AFBC framebuffer decompressors at different
+    channel-local offsets. Describe their supported formats and modifiers,
+    and stage the decompressor state through the existing register DMA
+    abstraction.
+
+    Keep channel availability in the mixer configuration because DE33 does
+    not provide a decompressor on every physical channel.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit e5ea47d819efae937721ef875c0863a593ec127f
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-18T13:57:51+02:00
+
+    drm/sun4i: Add AFBC support to VI planes
+
+    Route AFBC framebuffers through the channel decompressor while keeping
+    the linear fetch path disabled. Advertise only modifier and format
+    combinations accepted by the decompressor.
+
+    AFBC 4:2:0 input requires fixed luma and chroma phases, and cannot use
+    the linear fetcher coarse scaling stages. Carry this distinction into
+    VI scaler setup.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 17345edafc799f80ff8820dde7d05f55229c1bb0
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-18T13:59:31+02:00
+
+    drm/sun4i: Enable AFBC on H6
+
+    The H6 DE3 mixer provides an AFBC decompressor on its single VI
+    channel. Advertise the supported AFBC formats and modifiers on that plane.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 7a4255b5e613264486b2f5a7eb4afc7d4863cbb0
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-18T13:59:49+02:00
+
+    drm/sun4i: Enable AFBC on H616
+
+    The H616 DE33 provides an AFBC decompressor on physical VI channel 0.
+    Advertise the supported AFBC formats and modifiers on that plane.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 773777cf4e4f6cc508b14e3068c557f4d843b7ef
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-18T17:37:01+02:00
+
+    drm/sun4i: Handle page flips without TCON vblank
+
+    A self-timed writeback CRTC has no TCON interrupt to complete its page
+    flip. Leave events in the CRTC state when no_vblank is set so the atomic
+    helpers can fake them, and retain that state across plane-only and
+    connector teardown commits.
+
+    Move the event completion helper to the CRTC so another interrupt source
+    can complete a flip when one is available.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 4e8963ebf5c55fa74398eff1d117b1ebc15446a7
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-20T07:20:54+02:00
+
+    drm/sun4i: Disable planes when their CRTC gets disabled
+
+    Plane updates are committed with the active-only flag, so planes on a
+    CRTC that is being disabled are never committed. The engine then keeps
+    scanning out stale buffer addresses once the CRTC is enabled again,
+    reading freed buffers through the IOMMU.
+
+    Give the planes real atomic_disable callbacks and run them from the
+    CRTC atomic_disable hook.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 276365a07a7fc8120ffa27100da64094bb24c1ad
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-18T17:38:15+02:00
+
+    drm/sun4i: Add self-timed DE33 writeback
+
+    A writeback-only atomic state has no TCON output to provide frame timing.
+    When no physical connector drives the selected CRTC, route its display
+    stream through the DSC input and enable the DE33 real-time writeback
+    self-timing source.
+
+    Mark the CRTC as having no external vblank, retain its commit until the
+    writeback interrupt, and complete the synthetic vblank and flip from that
+    interrupt. Cloned writeback continues to use timing from the physical
+    output.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 9c5fbfa5a4f8861e92f3aff0f069debdcea25374
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-19T08:44:42+02:00
+
+    drm/sun4i: Use UI scale mode for packed YUV 4:2:2
+
+    The VSU normal mode handles subsampled formats whose chroma is fetched
+    from separate planes. Packed YUV 4:2:2 carries luma and chroma in one
+    plane and must use mode 0, just like RGB and YUV 4:4:4.
+
+    Selecting normal mode for these formats can stall the DE33 self-timed
+    pipeline once the input reaches 32 pixels in width. Select UI mode for
+    single-plane 4:2:2 formats.
+
+    Fixes: c50519e6db4d ("drm/sun4i: Add basic support for DE3")
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit a2af376c4f5b05617da8ee655a3f5d664a92bbe8
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-20T07:23:13+02:00
+
+    iommu: sun50i: Rate-limit page fault messages
+
+    A page fault storm, like a display engine scanning out from an already
+    freed buffer at frame rate, floods the console at interrupt rate and
+    can starve the whole system. Rate-limit the fault message.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 0eb720ec11a9d10a7584d4a4025f9dd95c92e49e
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-20T08:47:16+02:00
+
+    drm/bridge: dw-hdmi: Select PHY configuration by TMDS clock
+
+    MPLL, current control and voltage level configuration all depend on the
+    actual TMDS character rate, not on the pixel clock. The two differ when
+    the output format is YUV 4:2:0 (half rate) or deep color (higher rate).
+
+    Match the PHY configuration tables against the TMDS clock so that for
+    example a 4K@60 YUV 4:2:0 mode (594 MHz pixel clock, 297 MHz TMDS
+    clock) picks the 297 MHz PLL settings instead of the 594 MHz ones.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit b8874fbd518eda64d9e28b4693e815888046c9f8
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-20T08:47:17+02:00
+
+    drm/sun4i: dw-hdmi: Take part in bus format negotiation
+
+    The dw-hdmi bridge skips bus format negotiation when it is the first
+    bridge in the chain and simply defaults to RGB888. In order to support
+    other display engine output formats, like YUV 4:2:0 for 4k@60
+    resolutions, the display engine constraints must be communicated to
+    dw-hdmi.
+
+    Add a platform bridge in front of the dw-hdmi bridge which participates
+    in the format negotiation. For now it accepts only RGB888, which is
+    exactly what dw-hdmi assumed before, so there is no functional change.
+    dw-hdmi is now registered via dw_hdmi_probe() and attached as the next
+    bridge, still providing the connector as before.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit dea0844e0b5375602bd2a2f6412f91117af90e53
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-20T08:49:19+02:00
+
+    drm/sun4i: Track display engine output format and encoding in CRTC state
+
+    Display engines in SoCs with DE3 and newer can output pixels in
+    multiple formats, most notably in YUV 4:2:0 which is needed for 4k@60
+    HDMI modes, and in more than one YCbCr encoding once the negotiated
+    colorimetry can vary. Both are negotiated between the bridges and the
+    display engine during atomic check, so they have to be stored in the
+    atomic state, not derived at commit time.
+
+    Subclass the CRTC state and store the negotiated output bus format
+    and encoding there. The HDMI encoder bridge fills them in during
+    atomic check and the CRTC latches them into the engine when the mode
+    is programmed, so TCON, mixer and plane code can consistently use
+    them during commit. Both default to RGB888/BT.709 for now.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit f4019c7ce0e8323333552dc9302e10206756cbf9
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-20T08:53:14+02:00
+
+    drm/sun4i: de3: Make channel CSC aware of the output format and encoding
+
+    When the display engine outputs YUV, every channel has to be converted
+    to the output color space before blending, not just YUV ones. Select
+    the channel CSC conversion table based on the framebuffer format, the
+    plane's own encoding/range, and the engine's negotiated output format
+    and encoding:
+    - RGB planes get an RGB to YUV conversion when the output is YUV,
+      targeting whatever encoding (BT.601/709/2020) the engine actually
+      negotiated,
+    - YUV planes get an encoding/range conversion to the output encoding,
+    - conversions to RGB output are unchanged.
+
+    Conversion tables are taken from the vendor driver, same as existing
+    ones.
+
+    UI channels were purely RGB so far and had no CSC unit wired up. Set
+    their CSC units up on DE3 (blender CSC) and DE33 (channel CSC) so RGB
+    to YUV conversion works for them too.
+
+    Since the DE3 blender CSC units are always enabled, program an
+    identity matrix at the output encoding when no conversion is needed.
+    This also fixes stale coefficients being applied when a channel
+    switches from a YUV format to an RGB one.
+
+    Background and bottom plane fill color are now set according to the
+    output format, since their values are interpreted in the output color
+    space.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 4d72a1a95ebf004d6f3cb4a2c04910f27a5eaea1
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-20T15:22:36+02:00
+
+    drm/bridge: dw-hdmi: Support Colorspace property for AVI colorimetry
+
+    hdmi_config_AVI() derives the AVI infoframe colorimetry from a simple
+    VIC-based BT.601/BT.709 heuristic (enc_out_encoding), with no way for
+    a platform or userspace to select BT.2020 or any other colorimetry.
+
+    Attach the standard "Colorspace" connector property, gated the same
+    way as HDR_OUTPUT_METADATA since both are meaningful only together
+    with full CTA-861 infoframe support, and use the generic
+    drm_hdmi_avi_infoframe_colorimetry() helper to fill the AVI infoframe
+    whenever userspace has actually selected a colorimetry through it,
+    falling back to the existing heuristic otherwise.
+
+    The property itself is gated on a pre-existing condition
+    (use_drm_infoframe && version >= 0x200a) already satisfied by several
+    platforms today (rockchip, meson, sun4i H6/H616), so it must not
+    change behavior on its own: only divert to the new path once
+    connector->state->colorspace differs from its
+    DRM_MODE_COLORIMETRY_DEFAULT reset value, i.e. once userspace has
+    actually made a selection. Unconditionally preferring the new path
+    whenever the property is merely attached would have silently replaced
+    the existing heuristic's BT.601/BT.709 colorimetry with "no data" for
+    any YUV output on those platforms, even without any opt-in.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 29c746bd7009c8207838c881140e0b2737eaaeed
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-20T15:23:30+02:00
+
+    drm/sun4i: dw-hdmi: Select CSC encoding from negotiated colorimetry
+
+    Now that dw-hdmi can signal AVI colorimetry from the "Colorspace"
+    connector property, map the property's selected value to the
+    engine's negotiated encoding in the bridge atomic_check, alongside
+    the already-negotiated output format. This lets the channel CSC units
+    target whatever encoding (BT.601/709/2020) userspace actually
+    requested, instead of the previous hardcoded BT.709 assumption, so
+    the pixel data and the colorimetry signaled to the sink always match.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit f13475cf59e6a355e78606bd21af7a07379600ba
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-20T08:57:28+02:00
+
+    drm/sun4i: tcon: Halve horizontal timings for YUV 4:2:0 output
+
+    In YUV 4:2:0 output mode the display engine transfers two
+    horizontally adjacent pixels per cycle, so TCON channel 1 has to be
+    programmed with half the dot clock and half of all horizontal timing
+    values. Vertical timings are unaffected. This matches what the vendor
+    driver does.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 5a05f2b947632a50ddaa3edf9eaa355bc4983fba
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-20T08:56:39+02:00
+
+    drm/sun4i: wb: Handle YUV blender output
+
+    When the display engine outputs YUV, the writeback engine captures
+    YUV 4:4:4 pixels in the blender output encoding, which is always
+    BT.709 limited range. Adjust the writeback CSC accordingly:
+    - RGB capture converts the blender output back to full range RGB,
+    - YUV capture stores the blender output verbatim,
+    - capture of RGB blender output is unchanged.
+
+    The H6 writeback has no programmable CSC, only a fixed function RGB
+    to YUV converter, so reject jobs there when the engine output is not
+    RGB.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 91d95f0803cf12fb72868df03c1cae525007b044
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-20T08:54:59+02:00
+
+    drm/sun4i: de3: Add formatter block support
+
+    DE3 and DE33 have a formatter (FMT) block at the end of the display
+    pipeline. It performs chroma subsampling for YUV 4:2:2 and 4:2:0
+    output, optional bit depth compensation for 10-bit output and clamps
+    pixel values to the configured range.
+
+    Program it according to the negotiated output format: bypass for
+    RGB, like before, and 4:2:0 subsampling with limited range clamping
+    for YUV 4:2:0. Register values are taken from the vendor driver.
+
+    The block sits at 0xa8000 in the DE3 mixer and at offset 0x5000 of
+    the per-display region on DE33.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 4689e89cfa26d936ab1aeae0111ec9575e257937
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-20T08:59:07+02:00
+
+    drm/sun4i: dw-hdmi: Enable YUV 4:2:0 output on H6 and H616
+
+    All pieces are now in place, so allow negotiating YUV 4:2:0 on SoCs
+    with the formatter block. Add an engine callback for querying
+    supported output formats and use it in the HDMI encoder bridge, so
+    dw-hdmi can pick YUV 4:2:0 whenever the mode requires or prefers it,
+    with RGB still used everywhere else. The TMDS clock is set to half
+    the pixel rate for 4:2:0.
+
+    With a YUV plane on screen this gives a fully YUV pipeline: the
+    channel CSC only adjusts encoding, blending happens in YUV and the
+    formatter subsamples chroma, without any intermediate RGB conversion.
+
+    This enables 4K@50/60 modes on HDMI 2.0 sinks, which were previously
+    rejected when they were YUV 4:2:0 only, and makes them fit within the
+    controller TMDS limits otherwise.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 94ceadfe61011648e9d9d76720653994023c2594
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-20T12:45:32+02:00
+
+    drm/bridge: dw-hdmi: Select PHY resource entry by output color depth
+
+    hdmi_phy_configure_dwc_hdmi_3d_tx() always indexes mpll_cfg->res[0]
+    and cur_ctr->curr[0], regardless of the negotiated output color
+    depth. The array index is DW_HDMI_RES_8/10/12, and every in-tree
+    platform table (imx, ingenic, rockchip, sun8i) is laid out with
+    explicit bpp8/bpp10/bpp12 columns, so this has always silently
+    applied the 8-bit analog PHY calibration even when 10-bit or 12-bit
+    color was negotiated.
+
+    Select the entry with hdmi_bus_fmt_color_depth(), which already
+    exists and handles every supported bus format. For 8-bit output
+    this is DW_HDMI_RES_8, identical to the previous hardcoded index, so
+    there is no behavior change for the common case.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 73e0b0328f0d5886853b90b78f7dba6dc6d12242
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-20T12:53:07+02:00
+
+    drm/atomic-helper: Restore max_bpc default on connector reset
+
+    drm_connector_attach_max_bpc_property() sets the connector's initial
+    state to the property's max value, but that only applies to the one
+    state object that exists at attach time. Every connector goes through
+    another reset shortly after, from drm_mode_config_reset() at the end
+    of driver load, which unconditionally replaces every connector's
+    state via __drm_atomic_helper_connector_state_reset() — and that
+    helper never touches max_bpc/max_requested_bpc, so they come back
+    zeroed from the fresh kzalloc'd state.
+
+    Since bridges read max_requested_bpc to decide which bus format to
+    propose (see dw_hdmi_bridge_atomic_get_output_bus_fmts(), which
+    requires max_bpc >= 10/12/16 before proposing anything above 8-bit),
+    this silently pins every connector to 8-bit output until userspace
+    explicitly sets the max bpc property, which most simple boot paths
+    (fbcon, minimal compositors) never do.
+
+    Restore the property's max value on every reset, matching what
+    drm_connector_attach_max_bpc_property() already does once at attach
+    time. This only affects connectors that have the property attached;
+    __drm_atomic_helper_connector_state_reset() is only called from the
+    reset path, never from state duplication, so an explicit userspace
+    override made during normal operation is unaffected.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit c6ed132f7f927997feae3d700845295bfcb2613b
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-20T12:45:39+02:00
+
+    drm/sun4i: de3: Fix formatter clamp values
+
+    The clamp (limit) register values used for the YUV422/YUV420 case
+    were derived by analogy with the standard 8-bit CTA-861 limited
+    range (64-940/64-960), but the vendor driver uses the same fixed
+    literals for both 8-bit and 10-bit output. The formatter clearly
+    clamps in some internal precision that does not depend on the
+    output bit width, so approximating it with 8-bit-scaled values was
+    wrong for both depths.
+
+    Use the exact register values from the vendor driver instead.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit f786bba80ec199681f72ac55d471599db60e08a3
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-20T12:45:51+02:00
+
+    drm/sun4i: dw-hdmi: Enable 10-bit YUV 4:2:0 output on H6 and H616
+
+    The HDMI controller caps out at 594 MHz TMDS character rate, which
+    covers 4K@60 RGB/4:4:4 only at 8-bit. 10-bit RGB/4:4:4 at 4K@60 would
+    need a 742.5 MHz TMDS rate, well over the limit, but 10-bit YUV 4:2:0
+    only needs 371.25 MHz, comfortably under it.
+
+    Accept MEDIA_BUS_FMT_UYYVYY10_0_5X30 wherever UYYVYY8_0_5X24 is
+    already accepted: mixer format negotiation, the formatter's depth
+    register (already wired up, just unused until now), and the TCON1
+    horizontal halving (which applies at the pixel/DE clock domain,
+    independent of the TMDS-side bit depth).
+
+    The HDMI TMDS clock additionally needs the deep color 5/4 multiplier
+    before halving for 4:2:0, unlike the TCON dot clock which stays at
+    half the pixel rate regardless of depth.
+
+    dw-hdmi's own bus format negotiation already proposes 4:2:0 candidates
+    from 16-bit down to 8-bit and stops at the first one every bridge in
+    the chain accepts, so accepting the 10-bit format here is enough for
+    it to be auto-selected whenever the sink and its EDID Y420 deep color
+    map allow it, falling back to 8-bit otherwise.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 256574df4ae7765ae2b99eb63b66830be47943a8
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-20T12:56:38+02:00
+
+    drm/bridge: dw-hdmi: Use distinct video mapping code for YUV 4:4:4
+
+    hdmi_video_sample() maps packed YUV 4:4:4 (MEDIA_BUS_FMT_YUVn_1X..)
+    and subsampled YUV 4:2:0 (MEDIA_BUS_FMT_UYYVYYn_0_5X..) to the same
+    HDMI_TX_INVID0 video mapping code at each color depth. The video
+    sampler needs to know which of the two packing conventions is on the
+    bus to correctly demux pixels; the two are not interchangeable even
+    though the DE gets to pick the same nominal color depth for both.
+    Without a distinct code, the sampler is told to treat 4:2:0's packed
+    Y/Y/Cb/Cr pairs as if they were regular full-rate 4:4:4 samples,
+    which does not produce a working picture.
+
+    meson_dw_hdmi.c also sets ycbcr_420_allowed and negotiates plain YUV
+    4:4:4 through this same shared function today, so unconditionally
+    changing the 4:4:4 codes is not safe without knowing whether that
+    platform's controller instance needs the same distinction or already
+    relies on the shared code. Gate the new codes behind a plat_data
+    flag instead of changing the default for every platform sharing this
+    function, and set it for sun8i, where the split is confirmed needed.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 073d9c52f4ea759b9ca9846bda568a282fd75ffe
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-20T13:39:33+02:00
+
+    drm/bridge: dw-hdmi: Signal AVMUTE around mode changes
+
+    dw_hdmi_setup() never transmits a General Control Packet, so it never
+    signals AVMUTE when reconfiguring the video timing. A sink can end up
+    sampling a transitional, not yet fully configured signal while the
+    new mode is still being set up, and some sinks fail to detect the new
+    mode at all until the cable is unplugged and reconnected, observed
+    when driving a 4K@60 mode from an Allwinner H6 (Tanix TX6) into an LG
+    TV.
+
+    Assert AVMUTE before touching the timing and PHY configuration, and
+    clear it again after the video path is fully configured, once the
+    sink has had time to lock onto the new signal. Also clear it if PHY
+    initialization fails, so a failed mode set does not leave the sink
+    muted indefinitely. This matches existing practice in other DRM HDMI
+    drivers (e.g. mediatek, radeon) that already signal AVMUTE around
+    mode changes; dw-hdmi has so far been missing it entirely.
+
+    The bit values match FC_GCP_SET_AVMUTE_MASK/FC_GCP_CLEAR_AVMUTE_MASK
+    in Allwinner's own vendor DesignWare HDMI TX controller reference
+    driver, the same IP block dw-hdmi drives.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 18585fdf5b6d500dfe1301fae1d2524bddbf6531
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-07-20T13:41:36+02:00
+
+    drm/bridge: dw-hdmi: Re-assert PHY clock select at max TMDS rate
+
+    At the top of the supported TMDS rate range (594 MHz), some PHY
+    instances need HDMI_3D_TX_PHY_MSM_CTRL's clock select written again
+    together with the override bit already used by the sibling
+    HDMI_3D_TX_PHY_CKCALCTRL register, for the earlier write at the same
+    offset to actually take effect. Lower rates configure correctly with
+    a single write.
+
+    Gate this behind a plat_data flag rather than applying it
+    unconditionally, since other platforms sharing this PHY configure
+    function can also legitimately reach 594 MHz and have not been
+    verified to need or tolerate the extra write.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit b58a219351e20f38e9bb6f46c4d29f257b2ca618
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-04T13:18:34+02:00
+
+    drm/sun4i: Add A733 display engine support
+
+    The A733 carries a DE33 style engine with six channels feeding two
+    displays. Give the first display five of them: channel zero sits behind an
+    advanced scaler this driver cannot program yet, so leave it out until that
+    scaler is understood, and hand over the five whose scalers are ordinary
+    VSU8 ones.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 1d740de292f14fb50c296aadd3068cd180d80dc6
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-04T13:18:34+02:00
+
+    arm64: dts: allwinner: a733: add the display engine and the TV timing controller
+
+    Describe the display engine with its clock block, plane space and first
+    mixer, and wire that mixer to the timing controller driving the TV outputs.
+    Both the engine and the timing controller sit behind their own power domain.
+
+    The output side of the timing controller stays open until the HDMI
+    transmitter is described.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 2bae32f57c7fa1528ca20b5cd01127dd5581c020
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-04T13:18:34+02:00
+
+    arm64: dts: allwinner: a733: cubie-a7a: enable the display engine
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 264c56b3ee491e90d30d65e3db554cfe48469c78
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-04T13:18:51+02:00
+
+    clk: sunxi-ng: a733: keep the display fabric clocks running
+
+    The display engine reaches memory through an AHB gate and an MBUS gate that
+    belong to no device of their own. The vendor code turns them on alongside
+    the engine; nothing in the clock tree does. Mark them critical, the same way
+    the other fabric gates on this SoC are handled.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 00643c631cdffc861a1aa35a4670cf16256e2c1a
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-04T13:33:07+02:00
+
+    drm/sun4i: dw-hdmi: Follow the current bridge and encoder API
+
+    Bridges no longer reset through atomic_reset, and the simple encoder
+    helpers this file used are gone. Use the create_state hook and the managed
+    encoder initialiser instead.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 887e3fbb7ecd578dafe648fee0ba60402185ef04
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-04T13:37:11+02:00
+
+    drm/sun4i: Export the page flip completion helper
+
+    The writeback support lives in the mixer module and finishes page flips
+    itself when it drives the timing, so the helper has to be reachable from
+    outside the main module.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 278933f27e62314f2f849ba1c1335c9df735d45c
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-04T14:03:21+02:00
+
+    arm64: dts: allwinner: a733: add display writeback
+
+    Wire the mixer to the writeback engine as well as to the timing controller,
+    so the display engine can be exercised and its output checked without a
+    display attached. Also correct the timing controller interrupt.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 4b7cfb2de1fd70a08dfec80b9d8bedf5d8c10481
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-04T15:16:20+02:00
+
+    clk: sunxi-ng: de2: Add A733 display clocks
+
+    The display clocks have always found their parents by the fixed names "de"
+    and "bus-de", which is what the SoCs so far called them. The A733 numbers
+    its display engine, so its clocks are "de0" and "bus-de0" and the lookup
+    fails: the mixer and writeback gates end up without a parent, and the first
+    clk_set_rate() on the mixer walks into a NULL pointer.
+
+    Describe this generation with the parents taken from the device tree
+    instead, so the names in the main clock controller no longer matter.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 0ae83305a7fd457b3ebe421f5ff069dd0759767b
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-04T15:32:20+02:00
+
+    drm/sun4i: de33: Describe the routing registers per SoC
+
+    The block that routes channels to displays and picks the writeback source
+    grew on the A733: the writeback source moved into a register of its own,
+    the video and interface channel muxes are now separate registers, and the
+    per-display port muxes moved up. The old offsets land on the wrong
+    registers there, so carry them per SoC instead of hard coding them.
+
+    The writeback control bits moved with them. On the first DE33 one register
+    holds the source, the start bit and the timing mode; on the A733 the
+    control bits sit in their own register at different positions.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit e8b3f23a383794786d9c0ffe89f6a5db01e84d63
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-04T16:27:09+02:00
+
+    drm/sun4i: de33: Let the display queue carry the writeback
+
+    The first DE33 gives the writeback a register command queue of its own. The
+    A733 does not: its writeback registers ride the display's queue, alongside
+    the plane updates. The vendor code says as much, and on the board the
+    writeback's own queue registers simply do not respond, while the display's
+    queue is live.
+
+    Register the writeback as a unit on the mixer's queue when the SoC works
+    that way, and stop poking a queue that is not there. The writeback binds
+    after every display exists, which is after the head list has been built, so
+    allow the list to be rebuilt once the late unit has been added.
+
+    With this a capture completes: a plane composed into a 640x480 buffer comes
+    back with every pixel written and the expected colours, scaled and
+    unscaled, from both RGB and NV12 sources.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 8001f5f73a8b1bdbd2206aa7878009f200feb195
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T00:42:59+02:00
+
+    clk: sunxi-ng: sun60i-a733: Keep the video output register bus running
+
+    The two video output islands hold the display tops, the TV timing
+    controllers and HDMI, and their register bus arrives through the
+    ahb-vid-cout0 and ahb-vid-cout1 gates. Nothing in the tree claims either
+    gate, so clk_disable_unused() switched them off before any display driver
+    looked at the hardware. From then on every register in those islands read
+    back as zero and swallowed writes, which showed up as the HDMI controller
+    reporting an identifier of 0000:00:00 and refusing to probe.
+
+    Mark them critical, as ahb-de already is for the same reason.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 2c03066a6818e63c487965f7b86d30c6a29bf28e
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T00:43:15+02:00
+
+    drm/sun4i: tcon-top: Add A733 support
+
+    The A733 has one of these blocks in front of each video output island.
+    It is a cut down version: there is no mixer to TCON mux and no TV
+    encoder, so the only pieces that matter are the gate that lets the first
+    TV timing controller run, the gate on the path from that controller to
+    HDMI, and a select that decides whether the controller takes its pixel
+    clock from the CCU or from the HDMI PHY. The gate register happens to sit
+    at the same offset with the same bits as on the older parts, so only the
+    clock select and the missing pieces need describing.
+
+    Because the pixel clock comes from the CCU here, this block hands out no
+    clocks of its own and the timing controller names the CCU clock directly.
+    Two resets guard the island rather than one, so fetch them as an array,
+    which is the same thing for the single reset the other variants have.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit c6b86777c130f63bdc256e8d1b087fabeb1646e1
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T00:43:15+02:00
+
+    drm/sun4i: hdmi-phy: Add the A733 HDMI PHY
+
+    The A733 pairs the DesignWare controller with a Synopsys PHY, driven over
+    the controller's own PHY interface rather than through a register window
+    of its own. What it does have is a small wrapper holding the pad and
+    clock selection: hand the pads to the HDMI block rather than to the pin
+    controller, and take the transmit clock from the CCU so the wrapper's own
+    PLL can stay switched off.
+
+    The mpll and drive settings come from the vendor tables. Only 8-bit
+    output is described for now, and the resistance calibration is left out
+    until there is a way to reach the system controller from here.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 4b50ff98324708a2a40a284c3365d4635f919c46
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T00:43:15+02:00
+
+    drm/sun4i: dw-hdmi: Add A733 support
+
+    The controller is the same v2.12a as on the H6, so reuse its quirks.
+
+    Also drop the encoder funcs left behind when this driver moved to a
+    bridge; nothing has referenced them since.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 5c59d6059518488f4ecd63576425d5d58526f99f
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T00:43:24+02:00
+
+    arm64: dts: allwinner: a733: Add HDMI
+
+    Describe the second video output island: the top that gates the path from
+    the first TV timing controller to HDMI and picks its clock source, the
+    timing controller itself, the DesignWare HDMI controller and the Synopsys
+    PHY behind it. The pipeline now runs from the mixer through the top to the
+    timing controller and back out through the top to HDMI, the same shape the
+    older generations use.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit d6094332dbc83bd501d7449f62b2f8be55c715bb
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T00:43:24+02:00
+
+    arm64: dts: allwinner: Enable HDMI on the Cubie A7A
+
+    The board brings the HDMI signals out to a type A connector, and its
+    1.8 V supply comes from CLDO2.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 7ce1328feba2297fba9e760596ca48d373141b5e
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T00:57:09+02:00
+
+    soc: sunxi: sram: Expose the HDMI resistance calibration on the A733
+
+    The A733 calibrates the HDMI transmit resistance from the system
+    controller rather than from the PHY: one register picks between the
+    internal calibration and the precision resistor boards fit on the
+    HDMI_REXT pin, and a second holds the trim that would otherwise override
+    it. Let the HDMI PHY reach those two through the syscon regmap.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit df4983981ab69f6622e6b24e44e134a253c9b4e6
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T00:57:09+02:00
+
+    drm/sun4i: hdmi-phy: Calibrate the A733 transmit resistance
+
+    Boards carry a precision resistor on the HDMI_REXT pin, so select it and
+    clear the trim that would otherwise override it. Both controls live in
+    the system controller, which the PHY now takes a phandle to.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit cf270eb32596e6f9111aaf96c909fa431cb89b6c
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T00:57:09+02:00
+
+    arm64: dts: allwinner: a733: Add the system controller
+
+    The HDMI PHY needs it for the transmit resistance calibration.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit ab6c0118fd2d5c1a446c8ce3ab68ba9ebf865315
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T01:16:42+02:00
+
+    dt-bindings: display: sunxi: Add the A733 display engine
+
+    The A733 carries the same Display Engine 3.3 as the H616. Its writeback
+    keeps the H616 as a fallback, while the clock controller, the plane pool
+    and the mixer each get a compatible of their own.
+
+    Two pieces did not fit the existing schemas. The A733 has no IOMMU driver
+    yet, so only the H616 planes must name one, and every block here sits in a
+    power domain.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 75712efa1b401c9a193aa8694c217c5070140e86
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T01:16:42+02:00
+
+    dt-bindings: display: sunxi: Add the A733 TCON and TCON TOP
+
+    The timing controller keeps the H616 as a fallback. The top in front of
+    it is a cut down version: it hands out no clocks, so it has neither
+    "#clock-cells" nor clock-output-names and takes a single bus clock, and
+    two resets guard it rather than one.
+
+    Both live in a power domain.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit f5fdc7e8fc5211096db8d6ee54d963238634d2ee
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T01:16:42+02:00
+
+    dt-bindings: display: sunxi: Add the A733 HDMI
+
+    The controller is the same as on the H6 but is wired with four clocks and
+    one reset rather than six and two, so it gets a compatible of its own
+    rather than a fallback. The PHY takes a phandle to the system controller,
+    which holds the transmit resistance calibration.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit abaf1fa2cc8e190a06715a6c6607a23fe3c21d82
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T01:35:36+02:00
+
+    drm/bridge: synopsys: dw-hdmi: Export the SVSRET helper
+
+    Platforms that drive a Synopsys PHY through their own phy_ops need to
+    leave low power consumption mode the same way dw_hdmi_phy_configure()
+    does, rather than open coding the register write.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 67216ab41b97459daa4c1171bbcb48e81e795552
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T01:35:36+02:00
+
+    drm/sun4i: hdmi-phy: Drive the A733 transmit clock from the wrapper PLL
+
+    Taking the transmit clock from the CCU looked like a way to avoid porting
+    the wrapper's PLL, but the Synopsys PHY never reached lock that way. Run
+    it the way the vendor does: program the wrapper PLL for the pixel clock,
+    wait for it to lock, then gate its output through.
+
+    Three smaller things were needed to get there. The PLL status register
+    sits past the end of the register window the older PHYs use, so the A733
+    gets a regmap window of its own. The PHY has to leave low power
+    consumption mode before it will lock, which is what the SVSRET toggle is
+    for. And the mpll table has to be searched for the closest entry rather
+    than the next one up, the way the vendor searches it, or a mode lands on
+    the settings for the rate above it and the PLL stays unlocked.
+
+    The timing controller now takes its pixel clock from the PHY, so both
+    sides of the link run from this one PLL.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 08280eb59b3c1da6225147c18740c06768897e1d
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T01:35:36+02:00
+
+    drm/sun4i: tcon-top: Clock the A733 TCON TV from the HDMI PHY
+
+    The pixel clock and the transmit clock have to come from the same PLL, or
+    the two sides of the link drift apart. The HDMI PHY has a PLL of its own
+    and the register defaults route it to the timing controller, so leave the
+    whole setup register at zero rather than switching the controller to the
+    CCU.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 6e5abb457c891de463d3481791763b6e89b2ef2e
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T05:40:52+02:00
+
+    drm/sun4i: hdmi-phy: Hand out the A733 PLL as a clock
+
+    This PLL drives the transmitter and, through the video output top, the
+    timing controller as well, so describe it as what it is rather than
+    programming it behind the clock framework's back and leaving the timing
+    controller pointing at an unrelated CCU clock.
+
+    Registering it means creating it at probe rather than from the HDMI
+    component's bind, since the timing controller binds first and has to find
+    it. Its parent is the oscillator and its rate comes from a table, so it
+    never asks the parent for a rate. Several of those entries drive the PLL
+    in fractional mode, where the integer factors alone do not describe the
+    result; recalc_rate matches the factors back to the entry carrying them
+    and reports the rate that entry aims for.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit ee6cad5edc3ff255a98a7e06bd941b7e849c5696
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T05:40:53+02:00
+
+    arm64: dts: allwinner: a733: Clock the TCON TV from the HDMI PHY
+
+    The HDMI PHY's PLL is what actually clocks the timing controller, so name
+    it rather than the CCU clock that only feeds the transmitter side. The PHY
+    gains the oscillator its PLL runs from, and hands the PLL out as a clock.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 2755e02f78ed4b9e344110404a430483039ba14a
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T05:40:53+02:00
+
+    dt-bindings: display: sunxi: Describe the A733 HDMI PHY clock
+
+    The A733 PHY runs its PLL from the oscillator and hands it out for the
+    timing controller to use, so it takes a third clock and is a clock
+    provider itself.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 4a7cac18b57c8aa6247f76e840148916bbf8ff8d
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T05:58:21+02:00
+
+    arm64: dts: allwinner: cubie-a7a: Leave the LEDs off
+
+    Neither the power LED nor the heartbeat needs to be lit out of the box;
+    leave both dark and let userspace decide.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 5be0144e28035678cb88a7f71a5be8bd1c166428
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T06:22:15+02:00
+
+    drm/imagination: Mark BXM-4-64 MC1 36.56.104.183 as supported
+
+    This is the core in the Allwinner A733. It runs the firmware Imagination
+    publishes for it and has been driving displays and compute for days on the
+    Radxa Cubie A7A, so stop demanding exp_hw_support for it.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit b158fda83576e51bd5d62f91937ef73e17ebeae7
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T06:22:15+02:00
+
+    dt-bindings: gpu: img,powervr-rogue: Allow scaling the core
+
+    Describe the operating points table, the supply that moves with the core
+    clock, and the cooling cells a thermal zone needs to throttle the GPU.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit f1b5ff82d1864b37238a0f492f1f6f681b611dad
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T06:22:15+02:00
+
+    clk: sunxi-ng: sun60i-a733: Let the GPU clock retune its PLL
+
+    Only the top GPU operating point needs the GPU PLL; everything below it
+    comes off the fixed periphery taps. Letting the rate request reach the PLL
+    therefore only ever retunes it while the core runs from one of those taps,
+    and the PLL's gate flag refuses a change for as long as anything hangs off
+    it, so a relock can never happen under a running core.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 5db00a66e696b5ba82b808f3c1d38408ce9ee1ed
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T06:22:15+02:00
+
+    arm64: dts: allwinner: a733: Scale the GPU with load
+
+    Add the vendor's four GPU operating points, at the highest voltage any
+    speed bin asks for so every part is safe until the bins are read out, and
+    let the GPU thermal zone throttle it.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 5be00d57451bda3936c23dafa394c9adc253aef2
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T06:22:15+02:00
+
+    arm64: dts: allwinner: cubie-a7a: Name the GPU supply
+
+    DCDC4 feeds the GPU core, so hand it to the GPU for scaling, and tell
+    the regulator how fast it ramps. Without the ramp delay the operating
+    point core raises the GPU clock the moment the new voltage is
+    requested, while the rail is still climbing, and the GPU locks up or
+    returns wrong pixels on frequency changes; the CPU rails already carry
+    the same value for the same reason.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 05100cbb4127b2d0bc7bb95e1720d6a7d55e9b41
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T06:22:32+02:00
+
+    drm/imagination: Add frequency scaling
+
+    Scale the core clock and its supply with load the way panfrost does: a
+    devfreq device driven by the simple_ondemand governor, fed by how long at
+    least one job has been in flight. Jobs already take a power reference for
+    exactly that span, so the accounting hangs off that. The device also
+    registers as a cooling device, so a thermal zone can hold it back.
+
+    The firmware keeps its own copy of the core clock for its timers. After
+    every change write the new rate into the runtime configuration, which it
+    reads on each boot, and tell a running firmware directly with the clock
+    speed change command, the same handshake the vendor driver performs.
+
+    Everything is keyed off an operating points table in the device tree;
+    without one nothing changes.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 33c1e22a93e7705de8f683a15ab86c9a9a9e388c
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T09:02:57+02:00
+
+    drm/imagination: Force a hard reset when the GPU will not idle
+
+    A hard reset is what the driver reaches for once the firmware has
+    stopped answering, which after a real lockup usually means some unit is
+    wedged and the idle polls in pvr_fw_stop() time out. Treating that as
+    fatal marks the device lost with the core still powered and running, so
+    whatever it was doing keeps going into memory user space is about to
+    free. Two SoC hangs on the Cubie A7A followed exactly this sequence.
+
+    The power-off that comes next asserts the bus reset and gates the
+    clocks, which resets the core no matter what state it is in. Warn and
+    carry on with that instead of giving up.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 6b2ddc43eab3761787e1a9c00749627276000352
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T14:53:24+02:00
+
+    arm64: dts: allwinner: cubie-a7a: Keep EEE off on the ethernet PHY
+
+    With Energy Efficient Ethernet negotiated the gigabit link drops every
+    few minutes under load and sometimes comes back with the data path
+    dead until the interface is bounced. The 1000BASE-T idle error counter
+    saturates and the MAC reports EEE wake-up errors; with the EEE
+    advertisement cleared the link ran for a quarter of an hour under load
+    with no drop and no idle error. The vendor driver for this Maxio PHY
+    clears the EEE advertisement outright, so mark both modes broken.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 67b05b265eb08d9d81ac1b4e41f66b456e16d00f
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T14:53:24+02:00
+
+    drm/imagination: Add a debugfs trigger for GPU resets
+
+    Writing "soft" or "hard" to pvr_power/reset runs the same reset the
+    driver performs after a firmware stall, so the recovery path can be
+    exercised on demand, including against a core that is busy or locked
+    up, instead of waiting for a real failure.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 84f020dbc89e90186e58db9969acab0ff8f1bf76
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T14:53:25+02:00
+
+    drm/imagination: Hard reset the GPU when jobs keep timing out
+
+    The firmware normally notices a locked-up data master and resets the
+    guilty context. A firmware that has stopped scheduling altogether never
+    does, and the driver only logged "Job timeout" once a minute for ever
+    while the device stayed powered and unusable.
+
+    Count consecutive job timeouts per queue, cleared whenever a job on
+    that queue completes, and after the second one request a hard reset
+    from a work item, since the timeout handler itself runs with the
+    scheduler stopped.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 3ead374a0d636a7950e10cc7b4d01dbd15abc6ef
+Author: Jernej Skrabec <jernej.skrabec@gmail.com>
+Date: 2026-09-05T14:57:56+02:00
+
+    drm/imagination: Let running jobs finish before unmapping a closed file's VM
+
+    When a file is closed, its contexts are killed and their VM is unmapped
+    straight away, while the firmware may still be running jobs from them.
+    Every process that exits with a frame in flight, which is most of them
+    under a window system, therefore ends with a GPU page fault, a "Guilty
+    lockup" context reset and a trip through the firmware's recovery. On the
+    Cubie A7A that recovery occasionally took the whole SoC with it.
+
+    Jobs cannot be aborted, but they always finish: normally within a few
+    milliseconds, and when locked up as soon as the firmware kills them.
+    Wait for the context's queues to drain, bounded at fifteen seconds so a
+    firmware that has stopped noticing lockups cannot wedge the close.
+
+    Signed-off-by: Jernej Skrabec <jernej.skrabec@gmail.com>
+
+commit 59a7b368f5ef0e8701f51f8e4798b27fd6902306
+Author: Juan Sanchez <juanesf91@gmail.com>
+Date: 2027-01-01T03:39:12+08:00
+
+    arm64: dts: allwinner: a733: enable the Cubie A7A USB hub
+
+    Enable the FE1.1S USB 2.0 hub and AIC8800 Wi-Fi 6 path on the Radxa
+    Cubie A7A:
+
+      - Disable the unused dcdc8 rail so axp20x-regulator probes cleanly.
+      - Declare the fixed VBUS regulators on PM5 and PL2 and wire them to
+        usbphy and the DWC3 glue.
+      - Wire allwinner,sram for U2P0 PHY calibration and add
+        snps,keep-roothub-ports-powered and snps,phy-soft-reset-after-csftrst
+        to the DWC3 node and binding.
+      - Add CLK_SERDES_USB3_UTMI and assign USB2_MF, USB3_PIPE, and
+        USB3_UTMI clock parents in the board DTS. The PIPE parent is the
+        USB2-only fallback; 0006 moves PIPE to combophy0 for USB3.
+
+    Signed-off-by: Juan Sanchez <juanesf91@gmail.com>
+    Assisted-by: OpenCode (Big Pickle) <noreply@opencode.ai>
+
+commit cd2cd8ce8b5d1933ffbdb01be2668c31bd171d66
+Author: Juan Sanchez <juanesf91@gmail.com>
+Date: 2027-01-01T03:39:12+08:00
+
+    usb: a733: bring up the DWC3 USB2 hub path
+
+    Bring up the DWC3 USB 2.0 host path (FE1.1S hub and AIC8800) at
+    480 Mbps from cold boot using clean kernel abstractions:
+
+      1. Expose bit 21 of SERDES_USB3_BGR (USB3P1_USB2P0_UTMI_CLK_SEL) as
+         the usb3-utmi mux clock in ccu-sun60i-a733-serdes.c so DT
+         assigned-clock-parents configures both PIPE (bit 20) and UTMI
+         (bit 21) without raw MMIO writes in dwc3-of-simple.c.
+      2. Add the snps,phy-soft-reset-after-csftrst boolean quirk in DWC3 to
+         pulse GUSB2PHYCFG.PHYSOFTRST (1-2 ms) after CSFTRST during initial
+         core init and phase-align the 60 MHz UTMI clock. The pulse is not
+         repeated on full host resume, where the host role is already set.
+      3. Parameterize skip_u2p0_passby in struct sun4i_usb_phy_cfg so A733
+         clears U2P0_ISCR (0x06b00000) instead of calling
+         sun4i_usb_phy_passby(), leaving all other SoCs unchanged.
+      4. Expose SRAM 0x168 in sunxi_sram.c, enable VBUS in dwc3-of-simple.c,
+         and support snps,keep-roothub-ports-powered in dwc3 host init.
+
+    Signed-off-by: Juan Sanchez <juanesf91@gmail.com>
+    Assisted-by: OpenCode (Big Pickle) <noreply@opencode.ai>
+
+commit fe6f2e3aaa3e7cc9ee549733ebf3703192215a09
+Author: Juan Sanchez <juanesf91@gmail.com>
+Date: 2027-01-01T03:39:12+08:00
+
+    phy: sun60i-a733-combophy: add USB 3.1 mode for combophy0
+
+    Add USB 3.1 host initialization for the first Cadence combo PHY
+    (combophy0 at 0x06c01000 / 0x06c80000) using the vendor register
+    tables and reset sequence:
+
+      - Match "allwinner,sun60i-a733-usb3-phy" in sun60i_combophy_of_match.
+      - Clear USB3P1_ONLY_PIPE_CLK_SEL (bit 20 of SERDES_USB3_BGR) so
+        DWC3 uses the combo PHY PIPE clock.
+      - Map the shared 0x06c06000 pipe region with devm_ioremap() so
+        combophy0 and combophy1 (PCIe) do not collide on request_mem_region.
+
+    Signed-off-by: Juan Sanchez <juanesf91@gmail.com>
+    Assisted-by: OpenCode (Big Pickle) <noreply@opencode.ai>
+
+commit 2287b5ea4684c402d1014c9ade493d169ca77920
+Author: Juan Sanchez <juanesf91@gmail.com>
+Date: 2027-01-01T03:40:17+08:00
+
+    arm64: dts: allwinner: a733: enable USB 3.x via combophy0
+
+    Enable USB 3.x on the blue USB-A port. Without a usb3-phy, DWC3 has no
+    SuperSpeed lane and the UHS-II card reader falls back to 480 Mbps on
+    ehci-platform:
+
+      - Add the combophy0 node (0x06c01000 / 0x06c80000 / 0x06c06000) and
+        wire it to dwc3 as usb3-phy with super-speed-plus.
+      - Disable U1, U2 and U3 link states. Link training does not complete
+        reliably with these low-power states enabled on A733.
+      - Drop CLK_SERDES_USB3_PIPE from assigned-clocks. combophy0 clears
+        USB3P1_ONLY_PIPE_CLK_SEL and drives PIPE from its own PLL, so the
+        USB2-side PIPE parent from 0001 must be removed.
+
+    Signed-off-by: Juan Sanchez <juanesf91@gmail.com>
+    Assisted-by: OpenCode (Big Pickle) <noreply@opencode.ai>
+
+commit 281afe82184ea3089cc68c6c0d54df9ad1d92ec1
+Author: Alastair D'Silva <alastair@d-silva.org>
+Date: 2026-11-26T00:00:00Z
+
+    arm64: dts: allwinner: a733: reserve BL31 DRAM region
+
+    The standalone kernel DTB does not receive the TF-A reservation that
+    ATF adds to the U-Boot DTB. Reserve the BL31 region so Linux does not
+    claim memory used by secure firmware.
+
+    Signed-off-by: Alastair D'Silva <alastair@d-silva.org>
+
+commit 5d2aa099548fb5ab25cfcd0db3390b95461bdb6c
+Author: Juan Sanchez <juanesf91@gmail.com>
+Date: 2026-11-29T00:09:47-03:00
+
+    clk: sunxi-ng: a733: Fix CCU clock definitions
+
+    Export the OF modalias and use the correct parent and divider helpers.
+
+    Signed-off-by: Juan Sanchez <juanesf91@gmail.com>
+
+commit 2df94c304a08ceec6da2726300c694b8178a0b44
+Author: Juan Sanchez <juanesf91@gmail.com>
+Date: 2026-11-29T00:09:47-03:00
+
+    arm64: dts: allwinner: a7s: Add UART0 pinmux value
+
+    Set the PB9 and PB10 mux value used by the A7A board.
+
+    Signed-off-by: Juan Sanchez <juanesf91@gmail.com>
+
+commit f76a3241d07dafcbc3e13526483ccff7bf8022b1
+Author: Juan Sanchez <juanesf91@gmail.com>
+Date: 2026-11-29T00:09:47-03:00
+
+    drm/sun4i: Write each shadow word to its own register
+
+    Replace writesl() in both CPU replay paths with a per-register loop.
+
+    Signed-off-by: Juan Sanchez <juanesf91@gmail.com>
+
+commit 269f07ce338ff0578d29506fa58d3a49fe36d645
+Author: Juan Sanchez <juanesf91@gmail.com>
+Date: 2026-11-29T00:09:47-03:00
+
+    drm/sun4i: Limit the FCC alpha shadow region
+
+    The four-word descriptor read past the 0x94-byte FCC shadow.
+
+    Signed-off-by: Juan Sanchez <juanesf91@gmail.com>
+
+commit e42e75fe897dd737c405c6659096040f21d439be
+Author: Juan Sanchez <juanesf91@gmail.com>
+Date: 2026-11-29T00:09:48-03:00
+
+    drm/sun4i: Skip UI scaler writes without a scaler
+
+    Avoid dereferencing a null scaler unit on unscaled updates.
+
+    Signed-off-by: Juan Sanchez <juanesf91@gmail.com>
+
+commit 6d28cea80bad43f043226bfcde6a8baed02843d2
+Author: Juan Sanchez <juanesf91@gmail.com>
+Date: 2026-11-29T00:09:48-03:00
+
+    drm/sun4i: Reject non-linear writeback buffers
+
+    The writeback engine only programs linear address and pitch.
+
+    Signed-off-by: Juan Sanchez <juanesf91@gmail.com>
+
+commit 01c4800548b7e2e6f35bf7bf3a9742e85229c7b3
+Author: Juan Sanchez <juanesf91@gmail.com>
+Date: 2026-11-29T00:09:48-03:00
+
+    drm/sun4i: dw-hdmi: Remove manual encoder cleanup
+
+    Let the managed action perform the only encoder cleanup.
+
+    Signed-off-by: Juan Sanchez <juanesf91@gmail.com>
+
+commit c8831a05b9cd2eda711deeda474f8c68dd9c2885
+Author: Juan Sanchez <juanesf91@gmail.com>
+Date: 2026-11-29T00:09:48-03:00
+
+    drm/imagination: Fix reset work synchronization
+
+    Cancel outside reset_sem and schedule after the queue restart.
+    Count reset writers so a failed soft reset coalesces with a hard reset.
+    Add KUnit coverage for reset contention.
+
+    Signed-off-by: Juan Sanchez <juanesf91@gmail.com>
+
+commit 25348ec4471fadc70254aefc8c45e332c9ba46e6
+Author: Alastair D'Silva <alastair@d-silva.org>
+Date: 2026-12-02T02:13:08-03:00
+
+    usb: host: xhci: Add W1C port change quirk for Allwinner A733
+
+    Track cleared PORTSC change bits when W1C does not self-clear on active SuperSpeed ports. Add xhci-w1c-port-change-quirk and enable it for the A733 DWC3 path.
+
+    Based on Alastair D'Silva's patchwork series 1064 patch 9.
+
+commit 1aff1ac8940f40f0ff7666c8382b840596d9ea4a
+Author: Codex <codex@local>
+Date: 2026-12-05T20:00:00-03:00
+
+    drm/sun4i: hdmi-phy: do not hold A733 wrapper in reset
+
+    The A733 HDMI PHY wrapper init asserts RESET and PDDQ in CTRL. That
+    leaves the wrapper powered down and reset after init, so HDMI scanout
+    can run without a visible signal.
+
+    Keep TXPWRON and HPDRXSENSE asserted and clear RESET, PDDQ and SVSRET.
+
+    Signed-off-by: Codex <codex@local>
+
+commit cc99b56c59bb8350dff52b2c1538a80edb2e28ec
+Author: Codex <codex@local>
+Date: 2026-12-07T00:30:00-03:00
+
+    drm/sun4i: tcon: enable A733 TV output pins and VT timing
+
+    A733 TCON TV keeps RGB/data output pins tri-stated by default and maps
+    total vertical timing (VT) to TV_BASIC1_REG (0x98) instead of X/Y.
+
+    Add an A733 TCON TV quirk to write VT to 0x98 and clear
+    TV_IO_TRI/DATA_IO_TRI0/1 on mode set.
+
+    Signed-off-by: Codex <codex@local>
+
+commit 83c73117f230c24f024ba668fb71b833d21ff5a6
+Author: Codex <codex@local>
+Date: 2026-12-07T01:00:00-03:00
+
+    clk: sunxi-ng: de2: route A733 disp0 to TCON_TV0
+
+    A733 DE33_TOP keeps DE2TCON_MUX (0x10) disconnected (0xffff) at reset,
+    so mixer0 never receives TCON_TV0 syncs and RCQ updates are not
+    consumed.
+
+    Route display 0 to TCON_TV0 (index 4) during A733 DE33 clock probe.
+
+    Signed-off-by: Codex <codex@local>
+
+commit 38583af1ccbc8cd23f8f40b40b8fb02181f76607
+Author: Codex <codex@local>
+Date: 2026-12-07T01:20:00-03:00
+
+    pmdomain: sunxi: pck600: initialize pd->pck in probe
+
+    sunxi_pck600_pd_set_power() dereferences pd->pck->dev on timeout errors,
+    but sunxi_pck600_probe() never assigns pd->pck, causing a NULL pointer
+    dereference when a domain transition fails.
+
+    Assign pd->pck = pck during domain initialization.
+
+    Signed-off-by: Codex <codex@local>
+
+commit fd553cd5a77924bb75c4dc34e03f3fc1221596fc
+Author: Juan Sanchez <juanesf91@gmail.com>
+Date: 2026-12-13T00:00:00Z
+
+    phy: sun4i-usb: sync the A733 fixes from mainline v4
+
+    Port the v4 A733 series: clear SIDDQ before the PHY reset, hold the OTG
+    bus clock for PHY0, and describe both in the binding.
+
+    Signed-off-by: Juan Sanchez <juanesf91@gmail.com>
+    Assisted-by: OpenCode (SubQ Savant 1.4) <noreply@opencode.ai>
+
+commit a598a70a5be7892f1b31392b1b3d1bddd8b8f5d9
+Author: Juan Sanchez <juanesf91@gmail.com>
+Date: 2026-12-07T02:00:00-03:00
+
+    soc: sunxi: sram: mux on-chip SRAM to NPU on A733
+
+    A733 keeps SRAM_CTRL_REG2 bit 1 set at boot, leaving on-chip SRAM
+    disconnected from the NPU and causing bus hangs on NPU MMIO access.
+
+    Clear SRAM_CTRL_REG2 bit 1 during A733 system-control probe.
+
+    Signed-off-by: Juan Sanchez <juanesf91@gmail.com>
+    Assisted-by: OpenCode (Gemini 4 Hydrogen) <noreply@opencode.ai>
+
+commit 8c1f469fdb51636291642f9bc92080983e4de5c3
+Author: Juan Sanchez <juanesf91@gmail.com>
+Date: 2026-12-07T02:01:00-03:00
+
+    drm/etnaviv: support reset array and optional ahb clock
+
+    Allwinner A733 NPU uses three bus resets and an additional ahb gate
+    clock without frequency scaling.
+
+    Use devm_reset_control_array_get_optional_exclusive() and add an
+    optional "ahb" clock in etnaviv_gpu.
+
+    Signed-off-by: Juan Sanchez <juanesf91@gmail.com>
+    Assisted-by: OpenCode (Gemini 4 Hydrogen) <noreply@opencode.ai>
+
+commit a797565353be7b8adec4f7ebd5ab69b6868110ea
+Author: Juan Sanchez <juanesf91@gmail.com>
+Date: 2026-12-13T00:00:00Z
+
+    usb: ehci-platform, ohci-platform: add Allwinner A733 support
+
+    Match the A733 EHCI and OHCI nodes directly and allow the five clocks
+    the A733 EHCI controller describes.
+
+    Signed-off-by: Juan Sanchez <juanesf91@gmail.com>
+    Assisted-by: OpenCode (SubQ Savant 1.4) <noreply@opencode.ai>
+
+commit 777ca1a8477baf3669dc4e4c0da0d4216cf0b663
+Author: Juan Sanchez <juanesf91@gmail.com>
+Date: 2026-12-07T02:02:00-03:00
+
+    arm64: dts: allwinner: a733: enable NPU on Cubie A7A
+
+    Add the Vivante NPU node at 0x03600000 to sun60i-a733.dtsi and enable
+    it on Radxa Cubie A7A.
+
+    Signed-off-by: Juan Sanchez <juanesf91@gmail.com>
+    Assisted-by: OpenCode (Gemini 4 Hydrogen) <noreply@opencode.ai>
+
+commit cee6c740f708d8d6018de8261980963a363a9280
+Author: Juan Sanchez <juanesf91@gmail.com>
+Date: 2026-12-13T00:00:00Z
+
+    arm64: dts: allwinner: cubie-a7a: sync the SPI0 NOR flash with mainline
+
+    Raise the SPI clock to 50 MHz and describe the flash supply, as the
+    mainline v3 series does.
+
+    Signed-off-by: Juan Sanchez <juanesf91@gmail.com>
+    Assisted-by: OpenCode (SubQ Savant 1.4) <noreply@opencode.ai>
+
+commit 12c4a6c0b708a025cd784f5628e374835077a74f
+Author: Juan Sanchez <juanesf91@gmail.com>
+Date: 2026-12-07T02:30:00-03:00
+
+    drm/etnaviv: add GC9000 rev 9202 to hwdb
+
+    Allwinner A733 integrates a Vivante GC9000 NPU (rev 0x9202,
+    product_id 0x5090009, customer_id 0x1000003b, eco_id 0x8000000) that
+    does not report its feature bits via MMIO.
+
+    Add its identity and VIP9000 feature flags to etnaviv_hwdb.c.
+
+    Signed-off-by: Juan Sanchez <juanesf91@gmail.com>
+    Assisted-by: OpenCode (Gemini 4 Hydrogen) <noreply@opencode.ai>
+
+commit 584207c7a00851ea6ea567bb64fb0fc7f6e8b6ce
+Author: Juan Sanchez <juanesf91@gmail.com>
+Date: 2026-12-08T01:40:00-03:00
+
+    dt-bindings: gpu: vivante,gc: allow ahb clock and reset array
+
+    Allow the optional "ahb" clock name and up to three resets for Vivante GC
+    blocks such as the Allwinner A733 NPU, while keeping existing single-reset
+    and 1-4 clock configurations valid.
+
+    Signed-off-by: Juan Sanchez <juanesf91@gmail.com>
+    Assisted-by: OpenCode (Gemini 4 Hydrogen) <noreply@opencode.ai>
+
+commit 2ea9c42dbe94f2d4a83d13f623997f6fcd870ed7
+Author: Juan Sanchez <juanesf91@gmail.com>
+Date: 2026-12-22T00:00:00-03:00
+
+    pinctrl: sunxi: a733: use adaptive voltage detection
+
+    The A733 GPIO_POW_MOD_SEL two-bit fields encode 0b10 as adaptive
+    voltage detection. Writing 0b01 or 0b11 leaves a 1.8 V bank in 3.3 V
+    withstand mode, which degrades high-speed signals such as the SPI NOR
+    flash at 50 MHz on the Cubie A7A.
+
+    Select 0b10 for every bank at controller init and use it per pin too.
+    Boards: Radxa Cubie A7A.
+
+    Signed-off-by: Juan Sanchez <juanesf91@gmail.com>
+    Assisted-by: OpenCode (Hy4 Flash Free) <noreply@opencode.ai>
+
+commit ef6457dc3f6dafef87f3a16cdadf563ddd23e0e6
+Author: Aleksandr Shubin <privatesub2@gmail.com>
+Date: 2026-02-21T18:36:09+03:00
+
+    pwm: Add Allwinner's D1/T113-S3/R329 SoCs PWM support
+
+    A733 adaptation by Juan Sanchez: 0x40 channel stride,
+    allwinner,sun60i-a733-pwm compatible, 16-bit cycle count validation and
+    SUN8I_PWM_MAGIC correction, deferred CLK_CFG write, and 65536-cycle
+    boundary handling.
+
+    Link: https://lore.kernel.org/linux-pwm/20260221183609.95403-3-privatesub2@gmail.com/
+    Co-developed-by: Brandon Cheo Fusi <fusibrandon13@gmail.com>
+    Signed-off-by: Brandon Cheo Fusi <fusibrandon13@gmail.com>
+    Signed-off-by: Aleksandr Shubin <privatesub2@gmail.com>
+
+commit d2c089231f70ad0afd546530a42478b4e69d1589
+Author: Aleksandr Shubin <privatesub2@gmail.com>
+Date: 2026-02-21T18:36:08+03:00
+
+    dt-bindings: pwm: Add binding for Allwinner D1/T113-S3/R329 PWM controller
+
+    Add the allwinner,sun60i-a733-pwm compatible for the A733 s_pwm0 controller.
+
+    Link: https://lore.kernel.org/linux-pwm/20260221183609.95403-1-privatesub2@gmail.com/
+    Signed-off-by: Aleksandr Shubin <privatesub2@gmail.com>
+    Reviewed-by: Rob Herring (Arm) <robh@kernel.org>
+
+commit f86d94c3cf8bbc3c078a67c38dfde00c2bc4702c
+Author: Juan Sanchez <juanesf91@gmail.com>
+Date: 2026-12-28T00:00:00-03:00
+
+    arm64: dts: allwinner: a733: cubie-a7a: add hardware PWM fan
+
+    Add the A733 s_pwm0 controller at 0x07023000 with PL9 muxed to
+    s_pwm0_7 (mux 6), a pwm-fan device at 40 kHz (25000 ns), and thermal
+    trips/cooling maps in cpub-thermal. This drives the 5 V fan at 40 kHz
+    from hardware PWM with no E902 firmware involved.
+
+    Signed-off-by: Juan Sanchez <juanesf91@gmail.com>
+    Assisted-by: OpenCode (Hy4 Flash Free) <noreply@opencode.ai>
+
+commit 7339bf04ff7cae830d88a2615b72c11f899a8f10
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-01T03:51:22+08:00
+
+    clk: sunxi-ng: use the 7.3 MP update-bit helper for A733 DRAM and MBUS
+
+commit a14d07c7f57543887b13ea38bdbc7540904cecf9
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-01T04:11:00+08:00
+
+    arm64: dts: allwinner: align A733 bus ranges and peripheral bindings
+
+commit 77f6bb374ea0de0394c3328128b66dbf62fb1234
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-01T04:11:00+08:00
+
+    pinctrl: sunxi: expose the A733 port F voltage selector for UHS SD
+
+commit 0b7f23690710651f24e6718c650aec6ef42c7e93
+Author: Vinicius Pedrosa <vinicius.eduardo.pedrosa@gmail.com>
+Date: 2027-01-01T04:11:00+08:00
+
+    arm64: dts: allwinner: add Radxa Cubie A7Z
+
+    Adapt the v7 A7Z board description to the A733 series on Linux 7.3.
+    Enable USB Wi-Fi power, UHS-I, GPU, NPU, CPU supplies and OPPs.
+    Reserve the resident TF-A window.
+
+    Link: https://lore.kernel.org/r/20261203-a733-cubie-a7s-dt-v7-4@gmail.com
+    Signed-off-by: Vinicius Pedrosa <vinicius.eduardo.pedrosa@gmail.com>
+    Signed-off-by: Enzo Adriano <enzo.adriano.code@gmail.com>
+
+commit e74bfa6612985f8027ec18bd6d50d64dd857e3df
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-01T04:11:36+08:00
+
+    arm64: dts: allwinner: keep the Cubie A7A fan PWM on the SoC bus
