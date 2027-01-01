@@ -1,4 +1,4 @@
 u-boot https://github.com/u-boot/u-boot.git 5508406582f6f7120dce0c4b3059819a41788db2 de4b6ee997abf854dfcc868834cf150f17630885
 arm-trusted-firmware https://github.com/ARM-software/arm-trusted-firmware.git 0889168cd421d229e8c1971ff66aea7b6320f762 196330d69569f4bf46fcc1c92ee94da7e11873db
-linux https://github.com/torvalds/linux.git c03c1a14507dfaf8b856c2608f9ac216021fc222 d82f31ab1c55d9b89732217dd02dc867554f66b4
+linux https://github.com/torvalds/linux.git c03c1a14507dfaf8b856c2608f9ac216021fc222 c8c26a000fc2139c03a5150cceb1dcb06a5cc976
 vendor https://github.com/chainsx/u-boot-sun60i.git bdb9ffe99e4b260c2edeedbab18ded2690a9e4e1 7745873322650baf369a556b54759148f7c93629

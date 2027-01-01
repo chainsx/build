@@ -3903,3 +3903,32 @@ Date: 2027-01-02T01:29:11+08:00
     tree properties unchanged.
 
     Signed-off-by: chainsx <i@chainsx.cn>
+
+commit 1b53ac35fbef6fc2bfc619e347650ae84a87555f
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-02T02:51:17+08:00
+
+    clk: sunxi-ng: Keep the A733 GPU PLL within its VCO range
+
+    The 24 MHz reference needs a multiplier of 53 to 105.
+    Use the output divider for lower rates. Refresh the lock detector
+    and wait for the GPU PLL to settle after a rate change.
+
+    The 1008 MHz operating point now uses a 2016 MHz VCO.
+
+    Link: https://github.com/DockSeed/a7s-linux-mainline/tree/d09f986c5725dc8e0a996da6e60e3a8715911b7d/patches/a733-ccu-gpu
+    Link: https://github.com/DockSeed/a7s-linux-mainline/tree/d09f986c5725dc8e0a996da6e60e3a8715911b7d/patches/a733-ccu-gpu-pll
+    Signed-off-by: chainsx <i@chainsx.cn>
+
+commit 522d931b09498285c4d148449857a8b581caf958
+Author: chainsx <i@chainsx.cn>
+Date: 2027-01-02T02:51:17+08:00
+
+    pmdomain: sunxi: Read the initial PCK-600 power state
+
+    Do not assume firmware left every switchable domain running.
+    Request power before the first access to an inactive device.
+    Keep the existing policy for always-on domains.
+
+    Link: https://github.com/DockSeed/a7s-linux-mainline/tree/d09f986c5725dc8e0a996da6e60e3a8715911b7d/patches/a733-pck600-fix
+    Signed-off-by: chainsx <i@chainsx.cn>

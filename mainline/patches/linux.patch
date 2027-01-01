@@ -7255,10 +7255,10 @@ index 0000000000000000000000000000000000000000..d5b5c8eb13ac5ae36b467de5873b389f
 +MODULE_LICENSE("GPL");
 diff --git a/drivers/clk/sunxi-ng/ccu-sun60i-a733.c b/drivers/clk/sunxi-ng/ccu-sun60i-a733.c
 new file mode 100644
-index 0000000000000000000000000000000000000000..bd5f47bda7b61c4a31cea3d7d9b14d83c4f466c4
+index 0000000000000000000000000000000000000000..eab76f47da6b86d630f5425536a0db84423caf1e
 --- /dev/null
 +++ b/drivers/clk/sunxi-ng/ccu-sun60i-a733.c
-@@ -0,0 +1,2390 @@
+@@ -0,0 +1,2399 @@
 +// SPDX-License-Identifier: GPL-2.0-only
 +/*
 + * Copyright (C) 2023 rengaomin@allwinnertech.com
@@ -7464,9 +7464,10 @@ index 0000000000000000000000000000000000000000..bd5f47bda7b61c4a31cea3d7d9b14d83
 +static struct ccu_nkmp pll_gpu0_clk = {
 +	.enable		= BIT(27),
 +	.lock		= BIT(28),
-+	.n		= _SUNXI_CCU_MULT_MIN(8, 8, 11),
++	/* Keep the VCO at 1.26 to 2.52 GHz with the 24 MHz reference. */
++	.n		= _SUNXI_CCU_MULT_OFFSET_MIN_MAX(8, 8, 1, 53, 105),
 +	.m		= _SUNXI_CCU_DIV(20, 3), /* output divider */
-+	.p		= _SUNXI_CCU_DIV(1, 1), /* input divider */
++	.p		= _SUNXI_CCU_DIV_MAX(1, 1, 1), /* no input division */
 +	.common		= {
 +		.reg		= SUN60I_A733_PLL_GPU_REG,
 +		.hw.init	= CLK_HW_INIT_PARENTS_HW("pll-gpu0", pll_ref_hws,
@@ -9579,6 +9580,14 @@ index 0000000000000000000000000000000000000000..bd5f47bda7b61c4a31cea3d7d9b14d83
 +	.num_resets	= ARRAY_SIZE(sun60i_a733_ccu_resets),
 +};
 +
++/* Restart lock detection after changing factors (A733 manual, 4.1.4.1). */
++static struct ccu_pll_nb sun60i_a733_gpu_pll_nb = {
++	.common		= &pll_gpu0_clk.common,
++	.enable		= BIT(29),
++	.lock		= BIT(28),
++	.settle_us	= 20,
++};
++
 +static const u32 pll_regs[] = {
 +	SUN60I_A733_PLL_REF_REG,
 +	SUN60I_A733_PLL_DDR_REG,
@@ -9627,7 +9636,7 @@ index 0000000000000000000000000000000000000000..bd5f47bda7b61c4a31cea3d7d9b14d83
 +	if (ret)
 +		return ret;
 +
-+	return 0;
++	return ccu_pll_notifier_register(&sun60i_a733_gpu_pll_nb);
 +}
 +
 +static const struct of_device_id sun60i_a733_ccu_ids[] = {
@@ -9910,6 +9919,39 @@ index a6cd0f988859d9da28a26de25dac25e223e5669f..08d33660cd7f7a14489b7f8f86baf460
  	{ }
  };
  MODULE_DEVICE_TABLE(of, sunxi_de2_clk_ids);
+diff --git a/drivers/clk/sunxi-ng/ccu_common.c b/drivers/clk/sunxi-ng/ccu_common.c
+index 43d8eca6abeed883483529da10d9033ab64190cd..ae05045decd876be2adce686b80eb0b47bbe9805 100644
+--- a/drivers/clk/sunxi-ng/ccu_common.c
++++ b/drivers/clk/sunxi-ng/ccu_common.c
+@@ -7,6 +7,7 @@
+ 
+ #include <linux/clk.h>
+ #include <linux/clk-provider.h>
++#include <linux/delay.h>
+ #include <linux/device.h>
+ #include <linux/iopoll.h>
+ #include <linux/module.h>
+@@ -95,6 +96,8 @@ static int ccu_pll_notifier_cb(struct notifier_block *nb,
+ 		goto out;
+ 
+ 	ccu_helper_wait_for_lock(pll->common, pll->lock);
++	if (pll->settle_us)
++		udelay(pll->settle_us);
+ 
+ out:
+ 	return notifier_from_errno(ret);
+diff --git a/drivers/clk/sunxi-ng/ccu_common.h b/drivers/clk/sunxi-ng/ccu_common.h
+index d9dc24ad55039019e56d5cd892981d7520579c67..cd7d75b44b6a5cba5602dbc31a983861e8bddb71 100644
+--- a/drivers/clk/sunxi-ng/ccu_common.h
++++ b/drivers/clk/sunxi-ng/ccu_common.h
+@@ -73,6 +73,7 @@ struct ccu_pll_nb {
+ 
+ 	u32	enable;
+ 	u32	lock;
++	u32	settle_us;
+ };
+ 
+ #define to_ccu_pll_nb(_nb) container_of(_nb, struct ccu_pll_nb, clk_nb)
 diff --git a/drivers/clk/sunxi-ng/ccu_sdm.c b/drivers/clk/sunxi-ng/ccu_sdm.c
 index c564e5f9e61040c1d498e48a0a03d60bb5eb00b9..204e25feaa3652fd3f2680d53d9a4f18accd45e9 100644
 --- a/drivers/clk/sunxi-ng/ccu_sdm.c
@@ -24519,17 +24561,35 @@ index 8bd00c6ff62802b61db8b601bfde5455af8f9814..0b767e3cda23ea649de3c54a5ade1ee8
  	u8 bank = pin / PINS_PER_BANK;
  
 diff --git a/drivers/pmdomain/sunxi/sun55i-pck600.c b/drivers/pmdomain/sunxi/sun55i-pck600.c
-index 8a37d11b65a2471d969f0f3dce9f8eefb856f9b4..fd6f0bc146a3bbe8e67e32115db563904d926f75 100644
+index 8a37d11b65a2471d969f0f3dce9f8eefb856f9b4..981273d6cda55f9c6e2c5835810c449486d1cefa 100644
 --- a/drivers/pmdomain/sunxi/sun55i-pck600.c
 +++ b/drivers/pmdomain/sunxi/sun55i-pck600.c
-@@ -171,6 +171,7 @@ static int sunxi_pck600_probe(struct platform_device *pdev)
+@@ -170,7 +170,9 @@ static int sunxi_pck600_probe(struct platform_device *pdev)
+ 	for (i = 0; i < desc->num_domains; i++) {
  		struct sunxi_pck600_pd *pd = &pck->pds[i];
  		const struct sunxi_pck600_pd_desc *pd_desc = &desc->pd_descs[i];
++		bool powered_off = false;
  
 +		pd->pck = pck;
  		pd->genpd.name = pd_desc->name;
  		pd->genpd.power_off = sunxi_pck600_power_off;
  		pd->genpd.power_on = sunxi_pck600_power_on;
+@@ -178,7 +180,14 @@ static int sunxi_pck600_probe(struct platform_device *pdev)
+ 		pd->base = base + PPU_REG_SIZE * i;
+ 
+ 		sunxi_pck600_pd_setup(pd, desc);
+-		ret = pm_genpd_init(&pd->genpd, NULL, false);
++		/* Firmware can leave switchable domains off at handover. */
++		if (!(pd_desc->flags & GENPD_FLAG_ALWAYS_ON)) {
++			u32 status = readl(pd->base + PPU_PWSR);
++
++			powered_off = FIELD_GET(PPU_PWR_STATUS, status) != PPU_POWER_MODE_ON;
++		}
++
++		ret = pm_genpd_init(&pd->genpd, NULL, powered_off);
+ 		if (ret) {
+ 			dev_err_probe(dev, ret, "failed to initialize power domain\n");
+ 			goto err_remove_pds;
 diff --git a/drivers/pwm/Kconfig b/drivers/pwm/Kconfig
 index 729776086879030d206c3f0e65aee51212ff9888..d29b3272f84b08b79d516f4b584e79ed584217c5 100644
 --- a/drivers/pwm/Kconfig
