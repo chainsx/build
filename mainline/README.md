@@ -1,10 +1,42 @@
-# Reproducible A733 mainline build
+# Radxa Cubie A7Z
 
-`mainline/` contains the pinned-source manifest, patch series, build scripts,
-device-tree schema check, and boot-area packer for Radxa Cubie A7A/A7S/A7Z.
+## Armbian
 
-Install the ARM64 cross-build tools, `dtc`, `fdtget`, and the `dtschema`
-Python tools first. Run from the build repository root
+Run from the build repository. Select one branch.
+
+```sh
+./compile.sh build BOARD=radxa-cubie-a7z BRANCH=vendor RELEASE=trixie BUILD_MINIMAL=yes BUILD_DESKTOP=no KERNEL_CONFIGURE=no
+./compile.sh build BOARD=radxa-cubie-a7z BRANCH=edge RELEASE=trixie BUILD_MINIMAL=yes BUILD_DESKTOP=no KERNEL_CONFIGURE=no COMPRESS_OUTPUTIMAGE=sha,img
+```
+
+| Branch | Bootloader and kernel | Console |
+| --- | --- | --- |
+| vendor | Allwinner U-Boot 2018.07 and Linux 6.6 | ttyAS0 |
+| edge | U-Boot v2026.10, TF-A and Linux 7.3 with A733 patches | ttyS0 |
+
+Use 115200 8N1. The edge build targets SD boot on the LPDDR4 A7Z.
+It still uses vendor BOOT0 and SCP firmware. Use the vendor branch for UFS boot.
+The image writes BOOT0 at 128 KiB and TOC1 at 12 MiB.
+BL31 starts at 0x48001000 after the monitor header. U-Boot starts at 0x4a000000.
+The SD bus supports four-bit UHS SDR104 at 200 MHz.
+
+## Offline checks
+
+Pass the uncompressed edge image and its matching U-Boot package.
+
+```sh
+./mainline/verify-a7z-image.sh path/to/image.img path/to/linux-u-boot.deb
+```
+
+Install e2fsprogs, fdisk, initramfs-tools-core, device-tree-compiler and Python 3.
+Allow space for a temporary copy of the root partition.
+The check reads the boot sectors, filesystem, UUID, boot script, kernel, DTBs and initramfs.
+A Debian 13 minimal image passed. Hardware boot validation of edge remains pending.
+
+## Standalone build
+
+Install ARM64 cross-build tools, dtc, fdtget and the Python dtschema tools.
+Use a separate work directory. The scripts pin upstream revisions and verify the patched trees.
 
 ```sh
 JOBS=$(nproc) ./mainline/build.sh /path/to/a733/mainline
@@ -12,30 +44,5 @@ JOBS=$(nproc) ./mainline/build.sh /path/to/a733/mainline
 ./mainline/schema.sh /path/to/a733/mainline
 ```
 
-The scripts pin U-Boot v2026.10, a TF-A master snapshot, and Linux v7.3. They
-apply only the patches recorded in `revisions`, verify the resulting source
-trees, build TF-A, U-Boot, and Linux, and produce `SHA256SUMS` in the output
-directory. The packer checks A7Z LPDDR4 BOOT0 handoff, BL31 at `0x48000000`,
-U-Boot at `0x4a000000`, UART0, GICv3, SD SDR104 at 200 MHz, and the TOC1
-layout.
-
-`boot-area.bin` is intended only for an empty image layout. Do not write it to
-the start of an existing SD card or UFS device because it contains boot sectors
-that overlap the partition table area. Hardware boot validation is still
-pending.
-
-## Armbian integration
-
-The A7Z board keeps the BSP path as the default and exposes the mainline path
-through the normal branch selector.
-
-```sh
-./compile.sh BOARD=radxa-cubie-a7z BRANCH=vendor
-./compile.sh BOARD=radxa-cubie-a7z BRANCH=edge
-```
-
-The `edge` path uses Linux 7.3, the mainline U-Boot and TF-A mirrors, and the
-A7Z TOC1 packer. It writes BOOT0 at 128 KiB and the TOC1 package at 12 MiB.
-The board DT keeps the SD controller at four-bit UHS SDR104 with a 200 MHz
-maximum. The `sdc0` tuning warning from the vendor driver is non-fatal and does
-not lower the negotiated speed.
+Find the binaries and SHA256SUMS in the work directory under out.
+Use boot-area.bin only with an empty image. It overlaps the partition table.

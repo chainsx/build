@@ -19,11 +19,34 @@ def require(condition: bool, detail: str) -> None:
         raise ValueError(detail)
 
 
-def check_elf(path: Path, entry: int) -> None:
+def check_elf(path: Path, entry: int) -> bytes:
     data = path.read_bytes()
     require(data[:6] == b"\x7fELF\x02\x01", f"{path} is not an AArch64 ELF")
     require(struct.unpack_from("<H", data, 18)[0] == 183, f"wrong machine in {path}")
     require(struct.unpack_from("<Q", data, 24)[0] == entry, f"wrong entry in {path}")
+    return data
+
+
+def check_bl31(path: Path, binary: bytes) -> None:
+    start = BL31 + 4096
+    elf = check_elf(path, start)
+    phoff, = struct.unpack_from("<Q", elf, 32)
+    stride, count = struct.unpack_from("<HH", elf, 54)
+    image = bytearray()
+    for i in range(count):
+        kind, _, offset, _, addr, size, memsize, _ = struct.unpack_from(
+            "<II6Q", elf, phoff + i * stride)
+        if kind != 1:  # PT_LOAD
+            continue
+        require(start <= addr and addr + memsize <= BL31 + 0x200000,
+                "BL31 segment outside reserved memory")
+        require(size <= memsize and offset + size <= len(elf), "invalid BL31 segment")
+        if size:
+            pos = addr - start
+            require(pos >= len(image), "overlapping BL31 segments")
+            image.extend(bytes(pos - len(image)))
+            image.extend(elf[offset:offset + size])
+    require(image == binary, "bl31.bin does not match bl31.elf")
 
 
 DTB_OFFSET = 0x4F0
@@ -77,6 +100,12 @@ def check_boot0(data: bytes) -> None:
             "invalid A7Z boot0 image")
     require(struct.unpack_from("<II", data, 16) == (245760, 48),
             "unexpected A7Z boot0 layout")
+    length, = struct.unpack_from("<I", data, 16)
+    require(len(data) in (length, 262144) and not any(data[length:]),
+            "invalid A7Z boot0 length or padding")
+    check = bytearray(data[:length])
+    update_checksum(check, 12)
+    require(check == data[:length], "bad A7Z boot0 checksum")
     require(struct.unpack_from("<II", data, 0x38) == (1800, 8),
             "A7Z boot0 is not the expected LPDDR4 image")
 
@@ -90,6 +119,7 @@ def pack(uboot_dir: Path, bl31: Path, boot0_path: Path, scp_path: Path, output_d
     check_elf(uboot_elf, BL33)
     bl31_data = bl31.read_bytes()
     require(len(bl31_data) > 0x1000, "BL31 image is empty or truncated")
+    check_bl31(bl31.with_suffix(".elf"), bl31_data)
 
     data = bytearray(uboot_bin.read_bytes())
     dtb = uboot_dtb.read_bytes()
