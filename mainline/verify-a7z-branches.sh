@@ -19,10 +19,11 @@ function check_branch() (
 	source "$root/config/boards/radxa-cubie-a7z.csc"
 	[[ $BOARDFAMILY == sun60iw2 ]]
 	source "$root/config/sources/families/sun60iw2.conf"
-	[[ $BOOTBRANCH == branch:main && $IMAGE_PARTITION_TABLE == msdos ]]
+	[[ $IMAGE_PARTITION_TABLE == msdos ]]
 	[[ $BOOT_FDT_FILE == allwinner/sun60i-a733-cubie-a7z.dtb ]]
 	if [[ $BRANCH == vendor ]]; then
 		[[ $BOOTSOURCE == https://github.com/chainsx/u-boot-sun60i.git ]]
+		[[ $BOOTBRANCH == branch:main ]]
 		[[ $BOOTCONFIG == radxa-cubie-a7z_defconfig && $UBOOT_COMPILER == arm-linux-gnueabi- ]]
 		[[ $UBOOT_TARGET_MAP == ';;boot0_sdcard.bin boot0_ufs.bin boot0_spinor.bin boot_package.fex' ]]
 		[[ -z ${UBOOT_HASH_EXTRA:-} && -z ${ATFSOURCE:-} && $ATF_COMPILE == no ]]
@@ -40,6 +41,8 @@ function check_branch() (
 		[[ $BOOTSOURCE == https://github.com/chainsx/u-boot-sunxi.git ]]
 		[[ $KERNELSOURCE == https://github.com/chainsx/linux-sunxi-mainline.git ]]
 		[[ $BOOTCONFIG == radxa_cubie_a7z_defconfig && $UBOOT_COMPILER == aarch64-linux-gnu- ]]
+		[[ $BOOTBRANCH == commit:279d6371e329340f769db471de33aa0a2eac6854 ]]
+		[[ $KERNELBRANCH == commit:c6ba961915e846b339d85137a207d6d54ea6b31c ]]
 		[[ $UBOOT_HASH_EXTRA =~ ^[0-9a-f]{64}$ ]]
 		echo "$UBOOT_HASH_EXTRA" > "$SRC/boot-hash"
 		[[ $ATFSOURCE == https://github.com/chainsx/arm-trusted-firmware-sunxi.git ]]
